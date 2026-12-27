@@ -2,7 +2,7 @@
 #
 # The APK is signed with your own key, which is created the first time. Android only accepts updates signed with the same
 # key, so back up the key file and its password. Neither belongs in the repository.
-param([string]$Keystore = "$env:USERPROFILE\.android\padoru-release.jks")
+param([string]$Keystore = "$PSScriptRoot\keys\padoru-release.jks")
 
 $ErrorActionPreference = 'Stop'
 $gradleFile = "$PSScriptRoot\android\app\build.gradle.kts"
