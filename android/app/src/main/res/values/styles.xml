@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#FF1B0D10</color>
+    <color name="padoru_red">#FFC8102E</color>
+
+    <style name="Theme.Padoru" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:colorAccent">@color/padoru_red</item>
+    </style>
+</resources>

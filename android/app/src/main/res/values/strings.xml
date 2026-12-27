@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Padoru</string>
+    <string name="status_permission">Bluetooth permission needed. Tap to allow.</string>
+    <string name="status_bluetooth_off">Bluetooth is off. Tap to turn it on.</string>
+    <string name="status_unsupported">This phone doesn\'t let apps act as a Bluetooth controller</string>
+    <string name="status_blocked">Couldn\'t start the controller. Tap to try again.</string>
+    <string name="status_starting">Starting… this can take a few seconds</string>
+    <string name="status_ready">Not connected. Tap to pick a PC.</string>
+    <string name="status_connecting">Connecting to %1$s…</string>
+    <string name="status_connected">Connected to %1$s</string>
+    <string name="pick_pc">Connect to</string>
+    <string name="pair_new">Pair a new PC</string>
+    <string name="pair_help">On the PC, open Settings > Bluetooth &amp; devices > Add device, then pick this phone. Keep Padoru open.</string>
+    <string name="unknown_device">unknown device</string>
+</resources>

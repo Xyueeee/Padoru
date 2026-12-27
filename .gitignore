@@ -1,0 +1,28 @@
+# Build output
+build/
+bin/
+release/
+.gradle/
+.kotlin/
+*.apk
+*.aab
+
+# Machine-specific
+local.properties
+.idea/
+*.iml
+.vs/
+.vscode/
+Thumbs.db
+.DS_Store
+
+# Signing keys and secrets
+*.jks
+*.keystore
+keystore.properties
+*.pfx
+.env*
+
+# Claude Code session data
+.remember/
+.claude/settings.local.json
