@@ -1,0 +1,215 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Cryptography;
+
+namespace Padoru
+{
+    /// <summary>
+    /// Decides which phones on the network may connect, and checks that input really comes from them. Does no networking
+    /// itself. Safe to call from any thread.
+    /// </summary>
+    sealed class WifiHost
+    {
+        /// <summary>
+        /// Between attempts, no matter which phone. Someone in the middle has a one in a million chance per attempt of both
+        /// codes matching, so don't let them make many.
+        /// </summary>
+        const int PairingIntervalMs = 2000;
+
+        /// <summary>After the user says no. Doubles each time in a row, so nobody can bury them in questions.</summary>
+        const int RefusedIntervalMs = 5000, MaxRefusals = 7;
+
+        const int MaxPairings = 20;
+
+        sealed class Session
+        {
+            public readonly byte[] Id = Random(8);
+            public byte[] Commitment;
+            public uint LastCounter;
+        }
+
+        sealed class Pairing
+        {
+            public PairingKey Mine;
+            public byte[] Commitment, Shared;
+            public string Name, Code;
+            public bool Allowed;
+            public bool IsAsking { get { return Shared != null && !Allowed; } }
+        }
+
+        readonly string pcId;
+        readonly IDictionary<string, byte[]> keys;
+        readonly Action<string, string, string> ask;
+        readonly Func<long> clock;
+        readonly Dictionary<string, Session> sessions = new Dictionary<string, Session>();
+
+        /// <summary>
+        /// Welcomed, but no input yet. Separate, because anyone can send a join, and that mustn't disturb a connected phone.
+        /// </summary>
+        readonly Dictionary<string, Session> joining = new Dictionary<string, Session>();
+        readonly Dictionary<string, Pairing> pairings = new Dictionary<string, Pairing>();
+        readonly Dictionary<string, byte[]> refused = new Dictionary<string, byte[]>(); // Commitments, by phone id.
+        int refusals;
+        long nextPairing;
+
+        /// <summary>Called with the id of a phone that unpaired itself.</summary>
+        public Action<string> OnUnpaired = delegate { };
+
+        /// <summary>Called with a phone's id if it starts over while its user is being asked, which makes the question moot.</summary>
+        public Action<string> OnStartedOver = delegate { };
+
+        /// <param name="keys">Phones already allowed, by id. New ones are added to it.</param>
+        /// <param name="ask">Called with a new phone's id, name and code. Reply with <see cref="Answer"/>.</param>
+        /// <param name="clock">Milliseconds since any fixed point.</param>
+        public WifiHost(string pcId, IDictionary<string, byte[]> keys, Action<string, string, string> ask, Func<long> clock)
+        {
+            this.pcId = pcId;
+            this.keys = keys;
+            this.ask = ask;
+            this.clock = clock;
+        }
+
+        /// <param name="code">The one that was asked about. The phone may have started over since, with another.</param>
+        public void Answer(string phoneId, string code, bool allowed)
+        {
+            lock (keys)
+            {
+                Pairing pairing;
+                if (!pairings.TryGetValue(phoneId, out pairing) || !pairing.IsAsking || pairing.Code != code) return;
+                if (allowed)
+                {
+                    keys[phoneId] = pairing.Shared;
+                    pairing.Allowed = true;
+                    refusals = 0;
+                    sessions.Remove(phoneId); // It used the old key.
+                    joining.Remove(phoneId);
+                }
+                else
+                {
+                    pairings.Remove(phoneId);
+                    nextPairing = clock() + (RefusedIntervalMs << refusals);
+                    refusals = Math.Min(refusals + 1, MaxRefusals);
+                    refused[phoneId] = pairing.Commitment; // The phone only gets another chance if its user tries again.
+                }
+            }
+        }
+
+        /// <summary>The phone has to pair again before it can connect.</summary>
+        public void Unpair(string phoneId)
+        {
+            lock (keys)
+            {
+                keys.Remove(phoneId);
+                sessions.Remove(phoneId);
+                joining.Remove(phoneId);
+                pairings.Remove(phoneId);
+            }
+        }
+
+        /// <summary>Returns the phone's report if this is valid input, or null. Adds any answers to send back.</summary>
+        public byte[] Handle(WifiMessage message, List<byte[]> replies)
+        {
+            lock (keys)
+            {
+                if (message.IsInput) return Accept(message) ? message.Report : null;
+                if (message.IsUnpair)
+                {
+                    if (!Accept(message)) return null;
+                    Unpair(message.PhoneId);
+                    OnUnpaired(message.PhoneId);
+                }
+                else if (message.IsReveal) Reveal(message);
+                else Admit(message, replies);
+                return null;
+            }
+        }
+
+        /// <summary>Repeated to a connected phone, so it knows this PC is still there. Null if it isn't connected.</summary>
+        public byte[] Welcome(string phoneId)
+        {
+            lock (keys)
+            {
+                Session session;
+                return sessions.TryGetValue(phoneId, out session) ? Welcome(phoneId, session) : null;
+            }
+        }
+
+        byte[] Welcome(string phoneId, Session session)
+        {
+            return WifiMessage.Welcome(pcId, session.Id, session.Commitment, keys[phoneId]);
+        }
+
+        void Admit(WifiMessage join, List<byte[]> replies)
+        {
+            string id = join.PhoneId;
+            Pairing pairing;
+            pairings.TryGetValue(id, out pairing);
+            // Until it hears back, a phone that was just allowed doesn't know that its new key counts.
+            bool justAllowed = pairing != null && pairing.Allowed && pairing.Commitment.SequenceEqual(join.Commitment);
+            if (keys.ContainsKey(id) && (join.HasKey || justAllowed))
+            {
+                Session session;
+                if (!joining.TryGetValue(id, out session) || !session.Commitment.SequenceEqual(join.Commitment))
+                    joining[id] = session = new Session { Commitment = join.Commitment };
+                replies.Add(Welcome(id, session));
+                return;
+            }
+            // Either side may have forgotten the other, for example after reinstalling.
+            pairing = Pair(id, join, pairing);
+            if (pairing != null) replies.Add(WifiMessage.PcKey(pcId, pairing.Mine.Public));
+        }
+
+        /// <summary>Returns the pairing this join belongs to, starting one if possible, or null.</summary>
+        Pairing Pair(string id, WifiMessage join, Pairing current)
+        {
+            if (current != null && current.Commitment.SequenceEqual(join.Commitment)) return current;
+            byte[] no;
+            if (refused.TryGetValue(id, out no) && no.SequenceEqual(join.Commitment)) return null;
+            if (clock() < nextPairing || pairings.Any(p => p.Value.IsAsking && p.Key != id)) return null;
+            if (current != null && current.IsAsking) OnStartedOver(id);
+            if (pairings.Count >= MaxPairings) // Someone is making up phones.
+                foreach (string other in pairings.Where(p => !p.Value.Allowed && p.Key != id).Select(p => p.Key).ToList())
+                    pairings.Remove(other);
+            nextPairing = clock() + PairingIntervalMs;
+            if (current != null) current.Mine.Dispose();
+            return pairings[id] = new Pairing { Mine = new PairingKey(), Commitment = join.Commitment, Name = join.Name };
+        }
+
+        void Reveal(WifiMessage reveal)
+        {
+            Pairing pairing;
+            if (!pairings.TryGetValue(reveal.PhoneId, out pairing) || pairing.Shared != null) return;
+            if (!PairingKey.Commitment(reveal.PublicKey).SequenceEqual(pairing.Commitment)) return;
+            if (pairing.Mine.Agree(reveal.PublicKey, pcId, reveal.PhoneId, out pairing.Shared, out pairing.Code))
+                ask(reveal.PhoneId, pairing.Name, pairing.Code);
+        }
+
+        /// <summary>Whether a signed message is genuine, new and from a connected phone.</summary>
+        bool Accept(WifiMessage input)
+        {
+            string id = input.PhoneId;
+            byte[] key;
+            Session session;
+            if (!keys.TryGetValue(id, out key)) return false;
+            bool isNew = joining.TryGetValue(id, out session) && input.Session.SequenceEqual(session.Id);
+            if (!isNew && (!sessions.TryGetValue(id, out session) || !input.Session.SequenceEqual(session.Id))) return false;
+            if (input.Counter <= session.LastCounter || !input.IsSignedWith(key)) return false;
+            session.LastCounter = input.Counter;
+            if (isNew)
+            {
+                sessions[id] = session;
+                joining.Remove(id);
+                pairings.Remove(id);
+            }
+            return true;
+        }
+
+        public static byte[] Random(int size)
+        {
+            var bytes = new byte[size];
+            using (var random = RandomNumberGenerator.Create()) random.GetBytes(bytes);
+            return bytes;
+        }
+    }
+}

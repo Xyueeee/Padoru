@@ -37,9 +37,16 @@ namespace Padoru
             Check("RT half", 128, (int)triggers[3]);
 
             Check("idle phone gives neutral pad", true, XboxReport.FromPhone(Phone()).SequenceEqual(XboxReport.Neutral));
+            Check("nothing pressed", "", Pressed(Phone()));
+            Check("buttons are listed", "A, Y, LB, Start, Guide", Pressed(Phone(buttons: 1 | 1 << 3 | 1 << 4 | 1 << 7 | 1 << 10)));
+            Check("so are diagonals", "D-pad up, D-pad right", Pressed(Phone(hat: 1)));
+            Check("and triggers and sticks", "LT, RT, Left stick, Right stick", Pressed(Phone(lt: 1, rt: 255, lx: -1, ry: 9000)));
+
             Check("other report ids are ignored", true, XboxReport.FromPhone(new byte[14]) == null);
             Check("short reports are ignored", true, XboxReport.FromPhone(new byte[] { 1, 0, 0 }) == null);
 
+            WifiHostTests.Run(Check);
+            SharedPadTests.Run(Check);
             DriverInstallerTests.Run(Check);
 
             Console.WriteLine(failures == 0 ? "All passed" : failures + " failed");
@@ -50,6 +57,8 @@ namespace Padoru
         {
             Check(name, expected, U16(XboxReport.FromPhone(Phone(buttons: 1 << bit)), 0));
         }
+
+        static string Pressed(byte[] phone) { return XboxReport.Pressed(XboxReport.FromPhone(phone)); }
 
         static byte[] Phone(int buttons = 0, int hat = 8, int lx = 0, int ly = 0, int rx = 0, int ry = 0, int lt = 0, int rt = 0)
         {

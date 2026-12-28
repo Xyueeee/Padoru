@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+
 namespace Padoru
 {
     /// <summary>Converts the phone's gamepad report into an Xbox 360 one.</summary>
@@ -15,6 +18,9 @@ namespace Padoru
             0x0040, 0x0080, // L3 R3
             0x0400, // Guide
         };
+
+        static readonly string[] ButtonNames = { "A", "B", "X", "Y", "LB", "RB", "Back", "Start", "L3", "R3", "Guide" };
+        static readonly string[] HatNames = { "D-pad up", "D-pad down", "D-pad left", "D-pad right" }; // In bit order.
 
         const int Up = 1, Down = 2, Left = 4, Right = 8;
 
@@ -45,6 +51,22 @@ namespace Padoru
             Put(xbox, 8, Axis(report, 8));
             Put(xbox, 10, -Axis(report, 10));
             return xbox;
+        }
+
+        /// <summary>Names everything that's in use in an Xbox report, or returns "" if nothing is.</summary>
+        public static string Pressed(byte[] xbox)
+        {
+            var names = new List<string>();
+            int buttons = BitConverter.ToUInt16(xbox, 0);
+            for (int i = 0; i < Buttons.Length; i++)
+                if ((buttons & Buttons[i]) != 0) names.Add(ButtonNames[i]);
+            for (int i = 0; i < HatNames.Length; i++)
+                if ((buttons & 1 << i) != 0) names.Add(HatNames[i]);
+            if (xbox[2] != 0) names.Add("LT");
+            if (xbox[3] != 0) names.Add("RT");
+            if (BitConverter.ToInt32(xbox, 4) != 0) names.Add("Left stick");
+            if (BitConverter.ToInt32(xbox, 8) != 0) names.Add("Right stick");
+            return string.Join(", ", names);
         }
 
         static int Axis(byte[] report, int offset)

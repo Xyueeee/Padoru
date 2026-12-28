@@ -5,10 +5,19 @@ import kotlin.math.roundToInt
 /**
  * The gamepad as Windows sees it over Bluetooth. [descriptor] and [encode] must agree bit for bit.
  *
+ * It also has a private channel for Padoru.exe, which Windows and games ignore. While that app runs, input goes only
+ * there, or games would get everything twice: from this gamepad and from the app's virtual Xbox controller.
+ *
  * Axes follow the common generic pad convention: X/Y left stick, Z/Rz right stick, Rx/Ry triggers.
  */
 object HidGamepad {
     const val REPORT_ID = 1
+
+    /**
+     * Carries the same report as [REPORT_ID], but only for Padoru.exe. In the other direction, the app sends one byte:
+     * 1, repeatedly, to ask for input here, and 0 when it closes.
+     */
+    const val PC_APP_REPORT_ID = 2
 
     val descriptor: ByteArray = bytes(
         0x05, 0x01, // Usage Page (Generic Desktop)
@@ -45,6 +54,17 @@ object HidGamepad {
         0x15, 0x00, 0x26, 0xFF, 0x00, // Logical 0..255
         0x75, 0x08, 0x95, 0x02, // 2 x 8 bits
         0x81, 0x02,
+        0xC0, // End Collection
+
+        // The private channel
+        0x06, 0x00, 0xFF, // Usage Page (Vendor defined)
+        0x09, 0x01, // Usage (1)
+        0xA1, 0x01, // Collection (Application)
+        0x85, PC_APP_REPORT_ID,
+        0x15, 0x00, 0x26, 0xFF, 0x00, // Logical 0..255
+        0x75, 0x08, // Bytes
+        0x09, 0x02, 0x95, 0x0D, 0x81, 0x02, // 13 from the phone
+        0x09, 0x03, 0x95, 0x01, 0x91, 0x02, // 1 to the phone
         0xC0, // End Collection
     )
 

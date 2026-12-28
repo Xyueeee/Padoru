@@ -1,6 +1,7 @@
 package com.padoru.controller
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHidDevice
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings
@@ -56,10 +57,21 @@ class BluetoothGamepad(context: Context) : GamepadTransport {
     private var hid: BluetoothHidDevice? = null
     private var host: BluetoothDevice? = null
     private var latest = GamepadState()
-    private var pacer = ReportPacer(REPORT_INTERVAL_MS, REPEAT_MS)
+    private var pacer = newPacer()
 
-    val pairedDevices: List<BluetoothDevice>
-        get() = adapter?.bondedDevices.orEmpty().sortedBy { it.name.orEmpty() }
+    /** When Padoru.exe last asked for input on its private channel, or null. See [HidGamepad]. */
+    private var claimedMs: Long? = null
+    private var reportId = HidGamepad.REPORT_ID
+
+    /** False while waiting for a new PC, as calling the old one gets in the way of being found. */
+    private var mayReconnect = true
+    private var attempts = 0
+
+    /** Leaves out things like earbuds. */
+    val pairedComputers: List<BluetoothDevice>
+        get() = adapter?.bondedDevices.orEmpty()
+            .filter { it.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.COMPUTER }
+            .sortedBy { it.name.orEmpty() }
 
     override fun start() {
         worker.post {
@@ -97,12 +109,47 @@ class BluetoothGamepad(context: Context) : GamepadTransport {
         worker.post(::shutDown)
     }
 
+    /** Starts first if needed. */
     fun connect(device: BluetoothDevice) {
         worker.post {
-            val hid = hid ?: return@post
-            host?.takeIf { it != device }?.let { hid.disconnect(it) }
-            report(if (hid.connect(device)) Status.Connecting(device.name) else Status.Ready)
+            prefs.edit().putString(LAST_HOST, device.address).apply()
+            mayReconnect = true
+            attempts = 0
+            when {
+                host == device -> report(Status.Connected(device.name))
+                session?.isReady == true -> call(device)
+                else -> start() // Connects to it once registered.
+            }
         }
+    }
+
+    /** Leaves the last PC alone until there's a new connection. */
+    fun waitForNewPc() {
+        worker.post {
+            mayReconnect = false
+            worker.removeCallbacks(reconnect)
+        }
+    }
+
+    private val reconnect = Runnable { if (host == null && session?.isReady == true) callLastPc() }
+
+    private fun callLastPc() {
+        val address = prefs.getString(LAST_HOST, null)
+        if (mayReconnect) adapter?.bondedDevices.orEmpty().firstOrNull { it.address == address }?.let(::call)
+    }
+
+    private fun call(device: BluetoothDevice) {
+        val hid = hid ?: return
+        host?.takeIf { it != device }?.let { hid.disconnect(it) }
+        if (hid.connect(device)) report(Status.Connecting(device.name)) else notConnected()
+    }
+
+    /** Keeps trying, less and less often, as the PC may be asleep or out of range. */
+    private fun notConnected() {
+        report(Status.Ready)
+        worker.removeCallbacks(reconnect)
+        if (mayReconnect) worker.postDelayed(reconnect, (RECONNECT_MS shl attempts).coerceAtMost(MAX_RECONNECT_MS))
+        attempts = (attempts + 1).coerceAtMost(3)
     }
 
     private val flushRunnable = Runnable { flush() }
@@ -112,9 +159,21 @@ class BluetoothGamepad(context: Context) : GamepadTransport {
         val hid = hid ?: return
         val host = host ?: return
         val now = SystemClock.uptimeMillis()
+        val isClaimed = claimedMs?.let { now - it < CLAIM_MS } == true
+        val wanted = if (isClaimed) HidGamepad.PC_APP_REPORT_ID else HidGamepad.REPORT_ID
+        if (wanted != reportId) {
+            // Lets go of everything on the channel it leaves, or what's held would stay held there.
+            if (!hid.sendReport(host, reportId, HidGamepad.encode(GamepadState()))) {
+                worker.postDelayed(flushRunnable, REPORT_INTERVAL_MS)
+                return
+            }
+            Log.i(TAG, "PC app is using us: $isClaimed")
+            reportId = wanted
+            pacer = newPacer()
+        }
         var wait = pacer.delayFor(latest, now)
         if (wait == 0L) {
-            if (hid.sendReport(host, HidGamepad.REPORT_ID, HidGamepad.encode(latest))) pacer.sent(latest, now)
+            if (hid.sendReport(host, reportId, HidGamepad.encode(latest))) pacer.sent(latest, now)
             // If the radio refused it, this is still 0: try again shortly, or a lost release leaves a button stuck.
             wait = pacer.delayFor(latest, now).coerceAtLeast(REPORT_INTERVAL_MS)
         }
@@ -125,9 +184,12 @@ class BluetoothGamepad(context: Context) : GamepadTransport {
         val old = session ?: return
         session = null
         worker.removeCallbacks(flushRunnable)
+        worker.removeCallbacks(reconnect)
+        mayReconnect = true
+        attempts = 0
         hid?.let { hid ->
             host?.let {
-                hid.sendReport(it, HidGamepad.REPORT_ID, HidGamepad.encode(GamepadState()))
+                hid.sendReport(it, reportId, HidGamepad.encode(GamepadState()))
                 hid.disconnect(it)
             }
         }
@@ -153,6 +215,7 @@ class BluetoothGamepad(context: Context) : GamepadTransport {
      */
     private inner class Session : BluetoothHidDevice.Callback(), BluetoothProfile.ServiceListener {
         private val isCurrent get() = session === this
+        val isReady get() = phase == Phase.REGISTERED
 
         var proxy: BluetoothHidDevice? = null
             private set
@@ -270,8 +333,7 @@ class BluetoothGamepad(context: Context) : GamepadTransport {
             worker.removeCallbacks(onTimeout)
             if (host != null) return
             report(Status.Ready)
-            val lastHost = prefs.getString(LAST_HOST, null)
-            pairedDevices.firstOrNull { it.address == lastHost }?.let(::connect)
+            callLastPc()
         }
 
         override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
@@ -281,7 +343,12 @@ class BluetoothGamepad(context: Context) : GamepadTransport {
                 BluetoothProfile.STATE_CONNECTING -> report(Status.Connecting(device.name))
                 BluetoothProfile.STATE_CONNECTED -> {
                     host = device
-                    pacer = ReportPacer(REPORT_INTERVAL_MS, REPEAT_MS)
+                    mayReconnect = true
+                    attempts = 0
+                    worker.removeCallbacks(reconnect)
+                    pacer = newPacer()
+                    claimedMs = null
+                    reportId = HidGamepad.REPORT_ID
                     prefs.edit().putString(LAST_HOST, device.address).apply()
                     report(Status.Connected(device.name))
                     flush()
@@ -290,7 +357,7 @@ class BluetoothGamepad(context: Context) : GamepadTransport {
                     // Ignore the old PC dropping off after switching to another one.
                     if (host != null && host != device) return
                     host = null
-                    report(Status.Ready)
+                    notConnected()
                 }
             }
         }
@@ -298,20 +365,42 @@ class BluetoothGamepad(context: Context) : GamepadTransport {
         override fun onGetReport(device: BluetoothDevice, type: Byte, id: Byte, bufferSize: Int) {
             if (!isCurrent) return
             if (type == BluetoothHidDevice.REPORT_TYPE_INPUT) {
-                hid?.replyReport(device, type, HidGamepad.REPORT_ID.toByte(), HidGamepad.encode(latest))
+                val state = if (id.toInt() == reportId) latest else GamepadState()
+                hid?.replyReport(device, type, id, HidGamepad.encode(state))
             } else {
                 hid?.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
             }
         }
+
+        override fun onSetReport(device: BluetoothDevice, type: Byte, id: Byte, data: ByteArray) {
+            hid?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS)
+            onOutput(device, id, data)
+        }
+
+        override fun onInterruptData(device: BluetoothDevice, reportId: Byte, data: ByteArray) =
+            onOutput(device, reportId, data)
+
+        private fun onOutput(device: BluetoothDevice, id: Byte, data: ByteArray) {
+            if (!isCurrent || device != host || id.toInt() != HidGamepad.PC_APP_REPORT_ID || data.isEmpty()) return
+            claimedMs = if (data.last().toInt() == 1) SystemClock.uptimeMillis() else null
+            flush()
+        }
     }
+
+    private fun newPacer() = ReportPacer(REPORT_INTERVAL_MS, REPEAT_MS)
 
     private enum class Phase { BINDING, REGISTERING, RESETTING, REGISTERED, DONE }
 
     private companion object {
         const val TAG = "Padoru"
-        const val REPORT_INTERVAL_MS = 8L
+        // Measured: at 8 ms the radio falls behind and reports queue up, and at 15 ms the wait between them costs more.
+        const val REPORT_INTERVAL_MS = 12L
         const val REPEAT_MS = 100L
+        /** The PC app repeats itself every second. */
+        const val CLAIM_MS = 3_000L
         const val REGISTER_TIMEOUT_MS = 20_000L
+        const val RECONNECT_MS = 3_000L
+        const val MAX_RECONNECT_MS = 20_000L
         const val LAST_HOST = "last_host"
         val SDP = BluetoothHidDeviceAppSdpSettings(
             "Padoru",

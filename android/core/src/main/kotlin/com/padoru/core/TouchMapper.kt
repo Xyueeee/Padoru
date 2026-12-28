@@ -6,7 +6,10 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** Turns finger positions into a [GamepadState]. Each finger owns the control it landed on until it lifts. */
+/**
+ * Turns finger positions into a [GamepadState]. Each finger owns the control it landed on until it lifts, or slides
+ * onto another one in the same group.
+ */
 class TouchMapper(private val layout: PadLayout) {
     private class Touch(var control: Control, val startX: Float, val startY: Float, var x: Float, var y: Float)
 
@@ -24,9 +27,8 @@ class TouchMapper(private val layout: PadLayout) {
         val touch = touches[pointer] ?: return
         touch.x = x
         touch.y = y
-        if (touch.control.isFaceButton) {
-            layout.hit(x, y)?.takeIf { it.isFaceButton }?.let { touch.control = it }
-        }
+        val group = SLIDE_GROUPS.find { touch.control.action in it } ?: return
+        layout.hit(x, y)?.takeIf { it.action in group }?.let { touch.control = it }
     }
 
     fun up(pointer: Int) {
@@ -58,10 +60,14 @@ class TouchMapper(private val layout: PadLayout) {
         return Dpad.entries[Math.floorMod(turn.roundToInt(), 8)]
     }
 
-    private val Control.isFaceButton get() = (action as? Action.Press)?.button in FACE_BUTTONS
-
     private companion object {
         const val DPAD_DEAD_ZONE = 0.2f
-        val FACE_BUTTONS = setOf(Button.A, Button.B, Button.X, Button.Y)
+
+        /** Leaves out buttons like Start, which are easily hit by accident. */
+        val SLIDE_GROUPS = listOf(
+            listOf(Button.A, Button.B, Button.X, Button.Y).map { Action.Press(it) },
+            listOf(Action.Trigger(left = true), Action.Press(Button.LB)),
+            listOf(Action.Press(Button.RB), Action.Trigger(left = false)),
+        )
     }
 }

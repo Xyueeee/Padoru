@@ -5,7 +5,10 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -25,16 +28,25 @@ import com.padoru.controller.BluetoothGamepad.Status
 class MainActivity : Activity() {
 
     private lateinit var gamepad: BluetoothGamepad
+    private lateinit var wifi: WifiGamepad
     private lateinit var pad: PadView
     private lateinit var statusText: TextView
     private var status: Status = Status.Starting
+
+    private val bluetoothSwitched = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, 0)
+            if (state == BluetoothAdapter.STATE_ON && wifi.target == null) startGamepad()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         gamepad = (application as PadoruApp).gamepad
-        pad = PadView(this, gamepad::send)
+        wifi = (application as PadoruApp).wifi
+        pad = PadView(this) { if (wifi.target != null) wifi.send(it) else gamepad.send(it) }
         val density = resources.displayMetrics.density
         statusText = TextView(this).apply {
             gravity = Gravity.CENTER
@@ -51,19 +63,25 @@ class MainActivity : Activity() {
                 addView(statusText, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
             },
         )
-        if (!hasPermission()) requestPermissions(BLUETOOTH_PERMISSIONS, REQUEST_PERMISSION)
+        if (wifi.target == null && !hasPermission()) requestPermissions(BLUETOOTH_PERMISSIONS, REQUEST_PERMISSION)
     }
 
     override fun onStart() {
         super.onStart()
         gamepad.onStatus = ::showStatus
+        wifi.onStatus = ::showWifiStatus
+        wifi.start()
+        registerReceiver(bluetoothSwitched, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
         startGamepad()
     }
 
     override fun onStop() {
         pad.releaseAll()
+        unregisterReceiver(bluetoothSwitched)
         gamepad.stop()
         gamepad.onStatus = null
+        wifi.stop()
+        wifi.onStatus = null
         super.onStop()
     }
 
@@ -90,12 +108,29 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Only one of Bluetooth and Wi-Fi is on at a time, or games would see two controllers. */
     private fun startGamepad() {
-        if (hasPermission()) gamepad.start() else statusText.setText(R.string.status_permission)
+        when {
+            wifi.target != null -> showWifiStatus(WifiGamepad.Status.Searching)
+            hasPermission() -> gamepad.start()
+            else -> statusText.setText(R.string.status_permission)
+        }
+    }
+
+    private fun showWifiStatus(new: WifiGamepad.Status) {
+        val pc = wifi.target ?: return
+        statusText.text = when (new) {
+            WifiGamepad.Status.Searching -> getString(R.string.status_wifi_searching, pc.name)
+            is WifiGamepad.Status.Pairing ->
+                getString(R.string.status_wifi_pairing, pc.name, new.code.chunked(3).joinToString(" "))
+            WifiGamepad.Status.Connected -> getString(R.string.status_wifi_connected, pc.name)
+            WifiGamepad.Status.Unpaired -> getString(R.string.status_wifi_unpaired, pc.name)
+        }
     }
 
     private fun showStatus(new: Status) {
         status = new
+        if (wifi.target != null) return
         statusText.text = when (new) {
             Status.BluetoothOff -> getString(R.string.status_bluetooth_off)
             Status.Unsupported -> getString(R.string.status_unsupported)
@@ -111,6 +146,7 @@ class MainActivity : Activity() {
 
     private fun onStatusTapped() {
         when {
+            wifi.target != null || wifi.nearby.isNotEmpty() -> pickPc()
             !hasPermission() -> askForPermission()
             status == Status.BluetoothOff ->
                 startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQUEST_ENABLE)
@@ -133,20 +169,62 @@ class MainActivity : Activity() {
     }
 
     private fun pickPc() {
-        val devices = gamepad.pairedDevices
-        val names = devices.map { nameOf(it.name) } + getString(R.string.pair_new)
-        AlertDialog.Builder(this)
-            .setTitle(R.string.pick_pc)
-            .setItems(names.toTypedArray()) { _, index ->
-                if (index < devices.size) {
-                    gamepad.connect(devices[index])
-                } else {
-                    val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
-                        .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 180)
-                    startActivityForResult(intent, REQUEST_DISCOVERABLE)
+        val choices = mutableListOf<Pair<String, () -> Unit>>()
+        for (pc in wifi.nearby) choices += getString(R.string.pc_wifi, pc.name) to { useWifi(pc) }
+        if (hasPermission()) {
+            for (device in gamepad.pairedComputers) {
+                choices += getString(R.string.pc_bluetooth, nameOf(device.name)) to {
+                    wifi.deselect()
+                    gamepad.connect(device)
                 }
             }
+        }
+        choices += getString(R.string.pair_new) to ::pairNewPc
+        choices += getString(R.string.unpair) to ::pickPcToUnpair
+        choose(R.string.pick_pc, choices)
+    }
+
+    private fun pickPcToUnpair() {
+        val choices = mutableListOf<Pair<String, () -> Unit>>()
+        for (pc in wifi.paired) {
+            choices += getString(R.string.pc_wifi, nameOf(pc.name.ifEmpty { null })) to { unpair(pc) }
+        }
+        // Android doesn't let apps remove Bluetooth pairings.
+        choices += getString(R.string.unpair_bluetooth) to { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+        choose(R.string.unpair, choices)
+    }
+
+    private fun choose(title: Int, choices: List<Pair<String, () -> Unit>>) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setItems(choices.map { it.first }.toTypedArray()) { _, index -> choices[index].second() }
             .show()
+    }
+
+    private fun unpair(pc: WifiGamepad.Pc) {
+        val wasTarget = wifi.target?.id == pc.id
+        wifi.unpair(pc)
+        if (wasTarget) startGamepad()
+        Toast.makeText(this, R.string.unpaired, Toast.LENGTH_LONG).show()
+    }
+
+    private fun useWifi(pc: WifiGamepad.Pc) {
+        gamepad.stop()
+        wifi.select(pc)
+        showWifiStatus(WifiGamepad.Status.Searching)
+    }
+
+    private fun pairNewPc() {
+        wifi.deselect()
+        startGamepad()
+        if (!hasPermission()) {
+            askForPermission()
+            return
+        }
+        gamepad.waitForNewPc()
+        val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+            .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 180)
+        startActivityForResult(intent, REQUEST_DISCOVERABLE)
     }
 
     private fun hasPermission() = Build.VERSION.SDK_INT < 31 ||

@@ -1,5 +1,7 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -19,6 +21,7 @@ namespace Padoru
         static readonly Guid Bus = new Guid("96E42B22-F5E9-42F8-B043-ED0F932F014F");
         const uint PlugIn = 0x2AA004, Unplug = 0x2AA008, CheckVersion = 0x2AA00C, WaitReady = 0x2AA010, Submit = 0x2AA808;
         const int CommonVersion = 1, Xbox360 = 0, MicrosoftXbox360Id = 0x028E045E;
+        const int NoMoreItems = 259, StartMs = 5000;
 
         readonly SafeFileHandle bus;
         readonly int serial;
@@ -53,18 +56,35 @@ namespace Padoru
         {
             var nudge = new byte[XboxReport.Size];
             nudge[4] = 1;
-            Send(nudge);
+            SendSoon(nudge);
             Thread.Sleep(50); // Long enough for Windows to pick it up.
-            Send(XboxReport.Neutral);
+            SendSoon(XboxReport.Neutral);
         }
 
-        public void Send(byte[] report)
+        /// <summary>Windows can need a moment before it listens to a new controller.</summary>
+        void SendSoon(byte[] report)
+        {
+            Stopwatch waited = Stopwatch.StartNew();
+            while (!Send(report))
+            {
+                if (waited.ElapsedMilliseconds > StartMs) throw new IOException("Windows doesn't respond to it.");
+                Thread.Sleep(5);
+            }
+        }
+
+        /// <summary>
+        /// Returns false if Windows isn't asking for input right now, which happens while it starts or sleeps. The report
+        /// is lost then.
+        /// </summary>
+        public bool Send(byte[] report)
         {
             var message = new byte[8 + XboxReport.Size];
             BitConverter.GetBytes(message.Length).CopyTo(message, 0);
             BitConverter.GetBytes(serial).CopyTo(message, 4);
             report.CopyTo(message, 8);
-            Require(Call(Submit, message));
+            if (Call(Submit, message)) return true;
+            if (Marshal.GetLastWin32Error() == NoMoreItems) return false;
+            throw new Win32Exception();
         }
 
         public void Dispose()

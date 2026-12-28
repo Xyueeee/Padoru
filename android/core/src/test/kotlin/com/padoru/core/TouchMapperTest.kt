@@ -1,6 +1,7 @@
 package com.padoru.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class TouchMapperTest {
@@ -36,6 +37,37 @@ class TouchMapperTest {
         pad.down(0, 100f, 100f)
         pad.move(0, 150f, 100f)
         assertEquals(setOf(Button.B), pad.state.buttons)
+    }
+
+    @Test fun `finger slides between bumper and trigger both ways`() {
+        val controls = PadLayout.create(0f, 0f, 2400f, 1080f)
+        fun at(action: Action) = controls.controls.first { it.action == action }
+        val sides = listOf(Button.LB to Action.Trigger(left = true), Button.RB to Action.Trigger(left = false))
+        for ((button, trigger) in sides) {
+            val bumper = at(Action.Press(button))
+            for ((from, to) in listOf(bumper to at(trigger), at(trigger) to bumper)) {
+                val mapper = TouchMapper(controls)
+                mapper.down(0, from.cx, from.cy)
+                val start = mapper.state
+                for (step in 1..100) {
+                    mapper.move(0, from.cx + (to.cx - from.cx) * step / 100, from.cy)
+                    assertNotEquals("$button lets go halfway", GamepadState(), mapper.state)
+                }
+                val direct = TouchMapper(controls).apply { down(0, to.cx, to.cy) }.state
+                assertNotEquals(start, mapper.state)
+                assertEquals(direct, mapper.state)
+            }
+        }
+    }
+
+    @Test fun `finger cannot slide from a bumper onto a face button`() {
+        val controls = PadLayout.create(0f, 0f, 2400f, 1080f)
+        val rb = controls.controls.first { it.action == Action.Press(Button.RB) }
+        val y = controls.controls.first { it.action == Action.Press(Button.Y) }
+        val mapper = TouchMapper(controls)
+        mapper.down(0, rb.cx, rb.cy)
+        mapper.move(0, y.cx, y.cy)
+        assertEquals(setOf(Button.RB), mapper.state.buttons)
     }
 
     @Test fun `thumb cannot slide onto start by accident`() {

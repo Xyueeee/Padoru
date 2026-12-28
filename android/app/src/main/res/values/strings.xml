@@ -9,8 +9,17 @@
     <string name="status_ready">Not connected. Tap to pick a PC.</string>
     <string name="status_connecting">Connecting to %1$s…</string>
     <string name="status_connected">Connected to %1$s</string>
+    <string name="status_wifi_searching">Looking for %1$s… Open Padoru on it, or tap to pick it again.</string>
+    <string name="status_wifi_pairing">Type this code into Padoru on %1$s: %2$s</string>
+    <string name="status_wifi_connected">Connected to %1$s over Wi-Fi</string>
+    <string name="status_wifi_unpaired">%1$s doesn\'t know this phone any more. Tap to pick it and pair again.</string>
     <string name="pick_pc">Connect to</string>
-    <string name="pair_new">Pair a new PC</string>
+    <string name="pc_wifi">%1$s (Wi-Fi)</string>
+    <string name="pc_bluetooth">%1$s (Bluetooth)</string>
+    <string name="pair_new">Pair a new PC with Bluetooth</string>
+    <string name="unpair">Unpair a PC</string>
+    <string name="unpair_bluetooth">Bluetooth PCs, in Android\'s settings</string>
+    <string name="unpaired">Unpaired. If the PC still lists this phone, unpair it there too.</string>
     <string name="pair_help">On the PC, open Settings > Bluetooth &amp; devices > Add device, then pick this phone. Keep Padoru open.</string>
     <string name="unknown_device">unknown device</string>
 </resources>

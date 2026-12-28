@@ -11,7 +11,8 @@ $expected = [regex]::Match((Get-Content "$src\DriverInstaller.cs" -Raw), 'Sha256
 if ((Get-FileHash $driver -Algorithm SHA256).Hash -ne $expected) { throw "Unexpected ViGEmBus installer: $driver" }
 $bundle = "/resource:$driver,ViGEmBus.exe", "/resource:$PSScriptRoot\driver\LICENSE-ViGEmBus.txt,ViGEmBus.txt"
 
-& $csc /nologo /warnaserror $bundle /out:$out\Tests.exe "$src\XboxReport.cs" "$src\DriverInstaller.cs" "$PSScriptRoot\tests\*.cs"
+& $csc /nologo /warnaserror $bundle /out:$out\Tests.exe "$src\XboxReport.cs" "$src\WifiMessage.cs" "$src\PairingKey.cs" "$src\WifiHost.cs" `
+    "$src\Pairings.cs" "$src\SharedPad.cs" "$src\DriverInstaller.cs" "$PSScriptRoot\tests\*.cs"
 if ($LASTEXITCODE) { exit 1 }
 & $out\Tests.exe
 if ($LASTEXITCODE) { exit 1 }

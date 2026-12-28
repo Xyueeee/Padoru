@@ -42,9 +42,11 @@ class HidGamepadTest {
     }
 
     /** Walks the descriptor the way a host does, to catch it drifting from the encoder. */
-    @Test fun `descriptor describes exactly the report we send`() {
+    @Test fun `descriptor describes exactly the reports we send`() {
         val d = HidGamepad.descriptor.map { it.toInt() and 0xff }
-        var i = 0; var size = 0; var count = 0; var bits = 0; var depth = 0; var id = -1
+        var i = 0; var size = 0; var count = 0; var depth = 0; var id = -1
+        val input = mutableMapOf<Int, Int>()
+        val output = mutableMapOf<Int, Int>()
         val usages = mutableListOf<Int>()
         while (i < d.size) {
             val prefix = d[i]
@@ -54,7 +56,8 @@ class HidGamepadTest {
                 0x74 -> size = value
                 0x94 -> count = value
                 0x84 -> id = value
-                0x80 -> bits += size * count
+                0x80 -> input.merge(id, size * count, Int::plus)
+                0x90 -> output.merge(id, size * count, Int::plus)
                 0x08 -> usages += value
                 0xa0 -> depth++
                 0xc0 -> depth--
@@ -63,9 +66,10 @@ class HidGamepadTest {
         }
         assertEquals(d.size, i)
         assertEquals(0, depth)
-        assertEquals(HidGamepad.REPORT_ID, id)
-        assertEquals(HidGamepad.encode(GamepadState()).size * 8, bits)
-        // Gamepad, hat, X, Y, Z, Rz (sticks), Rx, Ry (triggers)
-        assertEquals(listOf(0x05, 0x39, 0x30, 0x31, 0x32, 0x35, 0x33, 0x34), usages)
+        val bits = HidGamepad.encode(GamepadState()).size * 8
+        assertEquals(mapOf(HidGamepad.REPORT_ID to bits, HidGamepad.PC_APP_REPORT_ID to bits), input)
+        assertEquals(mapOf(HidGamepad.PC_APP_REPORT_ID to 8), output)
+        // Gamepad, hat, X, Y, Z, Rz (sticks), Rx, Ry (triggers), then the private channel's
+        assertEquals(listOf(0x05, 0x39, 0x30, 0x31, 0x32, 0x35, 0x33, 0x34, 1, 2, 3), usages)
     }
 }
