@@ -48,6 +48,12 @@ namespace Padoru
             WifiHostTests.Run(Check);
             SharedPadTests.Run(Check);
             DriverInstallerTests.Run(Check);
+            UsbPhonesTests.Run(Check);
+            WiredTests.Run(Check);
+            ModeSyncTests.Run(Check);
+            LogTests.Run(Check);
+            FocusKeeperTests.Run(Check);
+            PhonePadTests.Run(Check);
 
             Console.WriteLine(failures == 0 ? "All passed" : failures + " failed");
             return failures == 0 ? 0 : 1;

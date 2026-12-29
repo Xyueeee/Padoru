@@ -15,7 +15,7 @@ object HidGamepad {
 
     /**
      * Carries the same report as [REPORT_ID], but only for Padoru.exe. In the other direction, the app sends one byte:
-     * 1, repeatedly, to ask for input here, and 0 when it closes.
+     * 1, repeatedly, to ask for input here, 0 when it closes, or a new mode. See [ModeSync].
      */
     const val PC_APP_REPORT_ID = 2
 
@@ -81,6 +81,11 @@ object HidGamepad {
             rx, rx shr 8, ry, ry shr 8,
             trigger(state.leftTrigger), trigger(state.rightTrigger),
         )
+    }
+
+    /** For [PC_APP_REPORT_ID]. Also says the mode, in the bits that no button uses, which older versions of the app ignore. */
+    fun encodeForPcApp(state: GamepadState, mode: Mode, isNew: Boolean): ByteArray = encode(state).also {
+        it[1] = (it[1].toInt() or ((mode.ordinal + 1) shl 3) or (if (isNew) 0x40 else 0)).toByte()
     }
 
     private fun axis(value: Float) = (value.coerceIn(-1f, 1f) * 32767).roundToInt()

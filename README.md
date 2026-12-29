@@ -1,7 +1,7 @@
 # Padoru
 
-An Android app that acts as a gamepad for a PC over Bluetooth, with an optional Windows app that adds Wi-Fi and Xbox
-controller support.
+An Android app that acts as a gamepad for a PC over Bluetooth, with an optional Windows app that adds USB, Wi-Fi and
+Xbox controller support.
 
 ![The Padoru controller screen](docs/screenshot.png)
 
@@ -10,22 +10,23 @@ controller support.
 - Two sticks, D-pad, ABXY, bumpers, triggers, stick clicks, Back, Start and Guide
 - Pairs as a standard Bluetooth gamepad, without a PC app
 - Xbox mode, where the PC app presents the phone as an Xbox 360 controller
-- Wi-Fi connection through the PC app, with less delay than Bluetooth
-- Automatic reconnection to the last PC
+- Wired connection through the PC app, without USB debugging
+- Wi-Fi connection through the PC app
+- Switches to the best connection by itself, or stays on the one you choose
 
 ## Requirements
 
 - Android 9 or newer
 - For Bluetooth, a phone whose maker hasn't disabled HID device support
-- For Xbox mode and Wi-Fi, 64-bit Windows 10 or 11
+- For Xbox mode, Wi-Fi and the cable, 64-bit Windows 10 or 11
 
 ## Getting started
 
 Download the latest version from [Releases](https://github.com/Xyueeee/Padoru/releases):
 
 - `.apk` for the phone. Android asks you to allow installs from your browser or file manager.
-- `.exe` for the PC, only needed for [Xbox mode](#xbox-mode) and [Wi-Fi](#wi-fi). It isn't signed, so Windows may warn
-  about an unknown publisher. To continue, choose **More info > Run anyway**.
+- `.exe` for the PC, not needed for [Bluetooth](#bluetooth) alone. It isn't signed, so Windows may warn about an unknown
+  publisher. To continue, choose **More info > Run anyway**.
 
 ### Bluetooth
 
@@ -45,12 +46,15 @@ the Xbox controller can each have their own tab on the page.
 Run `Padoru.exe` on the PC with the phone connected, then start the game. It doesn't need installing, but it uses the
 [ViGEmBus](https://github.com/nefarius/ViGEmBus) driver and offers to install the bundled copy if it's missing.
 
-To check that input arrives, press something on the phone: `Padoru.exe` shows what's pressed.
+It asks for administrator rights at startup. Only setting up WinUSB needs them, so everything else works after a **No**.
+
+To check that input arrives, press something on the phone: `Padoru.exe` shows what's pressed. Its **Log** tab shows what
+happened since it started.
 
 ### Wi-Fi
 
 1. Connect the phone and the PC to the same network, and run `Padoru.exe` on the PC.
-2. In the phone app, tap the status text at the top and pick the PC marked **(Wi-Fi)**.
+2. In the phone app, tap the status text at the top and tap **Choose PC**, then pick the PC.
 3. The first time, the phone shows a code. Type it in on the PC. After a **Cancel**, pick
    the PC again to retry.
 
@@ -62,10 +66,33 @@ list of allowed phones in `%APPDATA%\Padoru`.
 To unpair, click **Unpair** next to the phone in `Padoru.exe`, or tap the status text on the phone and choose **Unpair a
 PC**. Bluetooth pairings are removed in the settings of Windows and Android.
 
+### Wired
+
+Run `Padoru.exe`, plug in the phone and open Padoru on it. There are three ways to use the cable:
+
+| Type | What to do |
+|---|---|
+| WinUSB (recommended) | In `Padoru.exe`, click **Set up a phone for WinUSB** once per phone. It can take a minute. |
+| MIDI | Choose **MIDI** in the phone's USB settings each time you plug it in. |
+| USB Tethering | Turn on **USB Tethering** on the phone each time, and pair as with Wi-Fi. The PC may use the phone's mobile data. |
+
+WinUSB replaces the driver that Windows uses for the phone, so its files don't show up in File Explorer. To get them
+back, click **Turn off WinUSB, to open phones' files again** in `Padoru.exe`.
+
+### Choosing a connection
+
+Tap the status text on the phone, or use the lists in `Padoru.exe`. Changing it on one side changes it on the other.
+
+**Automatic** uses the best connection that's already set up: the cable, then Wi-Fi, then Bluetooth. If one is lost, it
+moves to the next. It only moves up to a better one after 10 seconds without input, so it doesn't interrupt a game.
+
+Without `Padoru.exe`, only Bluetooth works. **Bluetooth (plain controller)** makes `Padoru.exe` leave the phone alone.
+
 ## Known limitations
 
 - Android only lets the app on screen act as a gamepad, so switching apps disconnects it until you return.
-- The PC app uses one phone at a time.
+- The PC app uses one phone at a time: the one that connected last. The other one shows that, and a tap takes it back.
+- In Bluetooth mode, opening quick settings or notifications disconnects the controller until you return.
 - Triggers are either fully pressed or released.
 - There's no rumble.
 - The phone can't wake a sleeping PC. Android tells PCs that its Bluetooth gamepads can't, and apps can't change that.
@@ -77,20 +104,22 @@ PC**. Bluetooth pairings are removed in the settings of Windows and Android.
 ```
 Phone app ──Bluetooth HID──> Windows ──> games that accept any gamepad
     │                           └──> Padoru.exe ──ViGEmBus──> games that need an Xbox controller
-    └───────────Wi-Fi──────────────────────^
+    └────────Wi-Fi or USB──────────────────^
 ```
 
 | Folder | Contents |
 |---|---|
-| [`android/core`](android/core) | Controller logic in plain Kotlin: layout, touch handling, and the Bluetooth and Wi-Fi formats |
-| [`android/app`](android/app) | The Android app: controller screen, Bluetooth and Wi-Fi |
-| [`pc`](pc) | `Padoru.exe`, the Windows app for Xbox mode and Wi-Fi |
+| [`android/core`](android/core) | Controller logic in plain Kotlin: layout, touch handling, choosing the connection, and the message formats |
+| [`android/app`](android/app) | The Android app: controller screen, Bluetooth, Wi-Fi and USB |
+| [`pc`](pc) | `Padoru.exe`, the Windows app for Xbox mode, Wi-Fi and USB |
 
 The phone's report format is defined in
 [`HidGamepad.kt`](android/core/src/main/kotlin/com/padoru/core/HidGamepad.kt) and read by
 [`XboxReport.cs`](pc/src/XboxReport.cs). The Wi-Fi messages are in
 [`WifiProtocol.kt`](android/core/src/main/kotlin/com/padoru/core/WifiProtocol.kt) and
-[`WifiMessage.cs`](pc/src/WifiMessage.cs). Change each pair together.
+[`WifiMessage.cs`](pc/src/WifiMessage.cs), and those for the cable in
+[`CableProtocol.kt`](android/core/src/main/kotlin/com/padoru/core/CableProtocol.kt) and
+[`UsbPhones.cs`](pc/src/UsbPhones.cs). Change each pair together.
 
 ## Building
 

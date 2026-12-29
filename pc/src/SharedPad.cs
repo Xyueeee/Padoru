@@ -1,11 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 
 namespace Padoru
 {
     /// <summary>
-    /// Lets Bluetooth and Wi-Fi share the one virtual controller: whichever phone gets there first has it until it goes
-    /// quiet. Safe to call from any thread.
+    /// Lets all connections share the one virtual controller: the one that started last has it until it goes quiet. Just
+    /// carrying on doesn't count as starting, or two phones would keep taking it from each other. Safe to call from any
+    /// thread.
     /// </summary>
     sealed class SharedPad
     {
@@ -16,7 +18,9 @@ namespace Padoru
         readonly Action<string> onOwner;
         readonly Func<long> clock;
         readonly object gate = new object();
+        readonly HashSet<string> sending = new HashSet<string>();
         string owner;
+        string latest; // The one that started last. It takes over as soon as its input is allowed.
         byte[] undelivered;
         long refusedSince;
 
@@ -30,12 +34,32 @@ namespace Padoru
             this.clock = clock;
         }
 
+        /// <summary>Whether input from this connection would be its first, after none.</summary>
+        public bool IsStarting(string phone)
+        {
+            lock (gate) return !sending.Contains(phone);
+        }
+
+        /// <summary>
+        /// Whether another phone took over from this one while it was sending. Not if it's the same phone, which moved to
+        /// another connection by itself.
+        /// </summary>
+        /// <param name="deviceOf">Tells which phone a connection belongs to.</param>
+        public bool IsReplaced(string phone, Func<string, string> deviceOf)
+        {
+            lock (gate) return latest != null && latest != phone && sending.Contains(phone) && deviceOf(latest) != deviceOf(phone);
+        }
+
         /// <param name="report">The phone's report, or null if it went quiet.</param>
-        public void Report(string phone, byte[] report)
+        /// <param name="isAllowed">False if the user chose another connection. It then lets go like a quiet one.</param>
+        public void Report(string phone, byte[] report, bool isAllowed = true)
         {
             lock (gate)
             {
-                if (owner != null && owner != phone) return;
+                if (report != null && sending.Add(phone)) latest = phone;
+                if (report == null && sending.Remove(phone) && latest == phone) latest = null;
+                if (!isAllowed) report = null;
+                if (owner != phone && (report == null || owner != null && latest != phone)) return;
                 byte[] converted = report == null ? XboxReport.Neutral : XboxReport.FromPhone(report);
                 if (converted == null) return;
                 string now = report == null ? null : phone;

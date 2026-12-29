@@ -12,12 +12,14 @@ namespace Padoru
     /// </summary>
     sealed class WifiMessage
     {
-        const byte BeaconType = 1, JoinType = 2, PcKeyType = 3, WelcomeType = 4, InputType = 5, RevealType = 6, UnpairType = 7;
-        const int HeaderSize = 5, IdSize = 8, CounterSize = 4, ReportSize = 13, SignatureSize = 8, MaxName = 40, CommitmentSize = 32, PublicKeySize = 64;
+        const byte BeaconType = 1, JoinType = 2, PcKeyType = 3, WelcomeType = 4, InputType = 5, RevealType = 6;
+        const byte UnpairType = 7, ModeType = 9; // 8 is only for the cable.
+        const int HeaderSize = 5, IdSize = 8, CounterSize = 4, ReportSize = 13, SignatureSize = 8, StateSize = 3, MaxName = 40, CommitmentSize = 32, PublicKeySize = 64;
         const int BodyStart = HeaderSize + IdSize;
         const int NameStart = BodyStart + 1 + CommitmentSize;
         const int InputSize = BodyStart + IdSize + CounterSize + ReportSize + SignatureSize;
         const int UnpairSize = BodyStart + IdSize + CounterSize + SignatureSize;
+        const int ModeSize = UnpairSize + StateSize;
         const byte PhoneReportId = 1;
 
         byte[] packet;
@@ -35,7 +37,13 @@ namespace Padoru
         // Reveal only.
         public byte[] PublicKey { get; private set; }
 
-        // Input and unpair only.
+        /// <summary>From mode messages only. See <see cref="ModeSync"/>.</summary>
+        public byte[] State { get; private set; }
+
+        /// <summary>Set once it turned out to be genuine, new and from a connected phone.</summary>
+        public bool IsAccepted;
+
+        // Input, mode and unpair only.
         public byte[] Session { get; private set; }
         public uint Counter { get; private set; }
 
@@ -69,6 +77,12 @@ namespace Padoru
                     message.Session = Part(packet, BodyStart, IdSize);
                     message.Counter = BitConverter.ToUInt32(packet, BodyStart + IdSize);
                     return message;
+                case ModeType:
+                    if (packet.Length != ModeSize) return null;
+                    message.Session = Part(packet, BodyStart, IdSize);
+                    message.Counter = BitConverter.ToUInt32(packet, BodyStart + IdSize);
+                    message.State = Part(packet, BodyStart + IdSize + CounterSize, StateSize);
+                    return message;
                 case RevealType:
                     if (packet.Length != BodyStart + PublicKeySize) return null;
                     message.PublicKey = Part(packet, BodyStart, PublicKeySize);
@@ -81,7 +95,10 @@ namespace Padoru
         public bool IsSignedWith(byte[] key)
         {
             int end = packet.Length - SignatureSize;
-            return Signature(Part(packet, 0, end), key).SequenceEqual(Part(packet, end, SignatureSize));
+            byte[] expected = Signature(Part(packet, 0, end), key);
+            int wrong = 0; // Always looks at all of it, so the time it takes doesn't tell how much was right.
+            for (int i = 0; i < SignatureSize; i++) wrong |= expected[i] ^ packet[end + i];
+            return wrong == 0;
         }
 
         public static byte[] Beacon(string pcId, string name)
@@ -99,6 +116,12 @@ namespace Padoru
         {
             byte[] packet = Join(Header(WelcomeType), Hex.Parse(pcId), session);
             return Join(packet, Signature(Join(packet, commitment), key));
+        }
+
+        /// <summary>Both sides send this. The counter only has to go up, so that old ones can't be played back.</summary>
+        public static byte[] Mode(string senderId, byte[] session, uint counter, byte[] state, byte[] key)
+        {
+            return Signed(Join(Header(ModeType), Hex.Parse(senderId), session, BitConverter.GetBytes(counter), state), key);
         }
 
         // What the phone sends, for the tests.

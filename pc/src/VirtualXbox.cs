@@ -1,7 +1,5 @@
 using System;
 using System.ComponentModel;
-using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -21,12 +19,16 @@ namespace Padoru
         static readonly Guid Bus = new Guid("96E42B22-F5E9-42F8-B043-ED0F932F014F");
         const uint PlugIn = 0x2AA004, Unplug = 0x2AA008, CheckVersion = 0x2AA00C, WaitReady = 0x2AA010, Submit = 0x2AA808;
         const int CommonVersion = 1, Xbox360 = 0, MicrosoftXbox360Id = 0x028E045E;
-        const int NoMoreItems = 259, StartMs = 5000;
+        const int NoMoreItems = 259, RetryMs = 100;
 
         readonly SafeFileHandle bus;
         readonly int serial;
 
-        public VirtualXbox()
+        /// <summary>
+        /// Waits until Windows is ready for it, or isClosing. Never gives up on one to make another, because while Windows is
+        /// busy with some other device, it can't start or remove any. They'd all turn up later, and stay until a restart.
+        /// </summary>
+        public VirtualXbox(Func<bool> isClosing)
         {
             string path = Devices.Paths(Bus).FirstOrDefault();
             if (path == null) throw new DriverMissingException();
@@ -38,13 +40,16 @@ namespace Padoru
                 // Other apps can have virtual controllers too, so take the first free number.
                 for (serial = 1; !Call(PlugIn, serial, Xbox360, MicrosoftXbox360Id); serial++)
                     if (serial == 64) throw new Win32Exception();
-                Require(Call(WaitReady, serial));
-                Centre();
             }
             catch
             {
                 bus.Dispose();
                 throw;
+            }
+            while (!isClosing() && !(Call(WaitReady, serial) && Centre()))
+            {
+                Log.Write("Waiting for Windows to start the virtual Xbox controller.");
+                Thread.Sleep(RetryMs);
             }
         }
 
@@ -52,24 +57,13 @@ namespace Padoru
         /// A new virtual controller reports slightly off-centre sticks, and the driver skips reports that match what it
         /// last got, which starts out as neutral. So send something different first.
         /// </summary>
-        void Centre()
+        bool Centre()
         {
             var nudge = new byte[XboxReport.Size];
             nudge[4] = 1;
-            SendSoon(nudge);
+            if (!Call(Submit, Message(nudge))) return false;
             Thread.Sleep(50); // Long enough for Windows to pick it up.
-            SendSoon(XboxReport.Neutral);
-        }
-
-        /// <summary>Windows can need a moment before it listens to a new controller.</summary>
-        void SendSoon(byte[] report)
-        {
-            Stopwatch waited = Stopwatch.StartNew();
-            while (!Send(report))
-            {
-                if (waited.ElapsedMilliseconds > StartMs) throw new IOException("Windows doesn't respond to it.");
-                Thread.Sleep(5);
-            }
+            return Call(Submit, Message(XboxReport.Neutral));
         }
 
         /// <summary>
@@ -78,13 +72,18 @@ namespace Padoru
         /// </summary>
         public bool Send(byte[] report)
         {
+            if (Call(Submit, Message(report))) return true;
+            if (Marshal.GetLastWin32Error() == NoMoreItems) return false;
+            throw new Win32Exception();
+        }
+
+        byte[] Message(byte[] report)
+        {
             var message = new byte[8 + XboxReport.Size];
             BitConverter.GetBytes(message.Length).CopyTo(message, 0);
             BitConverter.GetBytes(serial).CopyTo(message, 4);
             report.CopyTo(message, 8);
-            if (Call(Submit, message)) return true;
-            if (Marshal.GetLastWin32Error() == NoMoreItems) return false;
-            throw new Win32Exception();
+            return message;
         }
 
         public void Dispose()

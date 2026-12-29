@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- How Padoru.exe introduces itself. Must match UsbPhones.cs. -->
+<resources>
+    <usb-accessory manufacturer="Padoru" model="Padoru PC" />
+</resources>

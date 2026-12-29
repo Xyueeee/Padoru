@@ -12,7 +12,9 @@ if ((Get-FileHash $driver -Algorithm SHA256).Hash -ne $expected) { throw "Unexpe
 $bundle = "/resource:$driver,ViGEmBus.exe", "/resource:$PSScriptRoot\driver\LICENSE-ViGEmBus.txt,ViGEmBus.txt"
 
 & $csc /nologo /warnaserror $bundle /out:$out\Tests.exe "$src\XboxReport.cs" "$src\WifiMessage.cs" "$src\PairingKey.cs" "$src\WifiHost.cs" `
-    "$src\Pairings.cs" "$src\SharedPad.cs" "$src\DriverInstaller.cs" "$PSScriptRoot\tests\*.cs"
+    "$src\Pairings.cs" "$src\SharedPad.cs" "$src\DriverInstaller.cs" `
+    "$src\Devices.cs" "$src\WinUsb.cs" "$src\UsbPhones.cs" "$src\UsbSetup.cs" "$src\Log.cs" "$src\Admin.cs" "$src\PhonePad.cs" "$src\BluetoothPhones.cs" `
+    "$src\Wired.cs" "$src\ModeSync.cs" "$src\FocusKeeper.cs" "$src\Tethering.cs" "$src\MidiFraming.cs" "$src\MidiPort.cs" "$PSScriptRoot\tests\*.cs"
 if ($LASTEXITCODE) { exit 1 }
 & $out\Tests.exe
 if ($LASTEXITCODE) { exit 1 }

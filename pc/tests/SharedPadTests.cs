@@ -21,15 +21,41 @@ namespace Padoru
             var pad = new SharedPad(send, owners.Add, () => now);
             byte[] a = Pressed(1), b = Pressed(2);
 
+            Func<string, string> deviceOf = phone => phone.Split(':').Last(); // "usb:one" is the same phone as "one".
             pad.Report("one", a);
             pad.Report("two", b);
-            check("the first phone keeps the pad", 1, sent.Count);
+            check("the phone that started last has the pad", "one,two", string.Join(",", owners));
+            check("and the other one is told", true, pad.IsReplaced("one", deviceOf) && !pad.IsReplaced("two", deviceOf));
+            for (int i = 0; i < 50; i++)
+            {
+                pad.Report("one", a);
+                pad.Report("two", b);
+            }
+            check("it can't take it back by carrying on", "one,two", string.Join(",", owners));
+            check("nor press anything", 52, sent.Count);
+            pad.Report("one", null);
+            check("going quiet then changes nothing", 52, sent.Count);
+            check("and it's not told any more", false, pad.IsReplaced("one", deviceOf));
+            pad.Report("one", a);
+            check("starting again takes it back", "one", owners.Last());
             pad.Report("two", null);
-            check("another phone going quiet changes nothing", 1, sent.Count);
             pad.Report("one", null);
             check("going quiet lets go of everything", true, sent.Last().SequenceEqual(XboxReport.Neutral));
+
+            pad.Report("one", a);
+            pad.Report("usb:one", b);
+            check("a phone that moves to the cable goes on there", true, owners.Last() == "usb:one" && sent.Last().SequenceEqual(XboxReport.FromPhone(b)));
+            check("without being replaced by itself", false, pad.IsReplaced("one", deviceOf));
+            pad.Report("two", b, false);
+            check("one that isn't allowed yet doesn't take over", "usb:one", owners.Last());
             pad.Report("two", b);
-            check("then another phone can take over", "one,none,two", string.Join(",", owners.Select(o => o ?? "none")));
+            check("but does once it is", "two", owners.Last());
+            pad.Report("two", b, false);
+            check("and lets go once it isn't", true, owners.Last() == null && sent.Last().SequenceEqual(XboxReport.Neutral));
+            pad.Report("one", null);
+            pad.Report("usb:one", null);
+            pad.Report("two", null);
+            pad.Report("two", b);
 
             accepts = false;
             pad.Report("two", null);

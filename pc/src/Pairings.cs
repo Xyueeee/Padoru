@@ -38,6 +38,12 @@ namespace Padoru
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Padoru", "phones.txt"); }
         }
 
+        /// <summary>Other phones with this one's name. It may be the same one, as reinstalling the app gives it a new id.</summary>
+        public List<string> SameName(string id)
+        {
+            return Names.Where(n => n.Key != id && n.Value == Names[id]).Select(n => n.Key).ToList();
+        }
+
         public void Save()
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));

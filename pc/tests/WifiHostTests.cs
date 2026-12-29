@@ -19,6 +19,14 @@ namespace Padoru
 
         public static void Run(Action<string, object, object> check)
         {
+            string file = System.IO.Path.GetTempFileName();
+            var saved = new Pairings(file);
+            foreach (string phone in new[] { "0000000000000001 Galaxy", "0000000000000002 OPPO", "0000000000000003 Galaxy" })
+                saved.Names[phone.Substring(0, 16)] = phone.Substring(17);
+            check("a phone that may be paired twice", "0000000000000001", string.Join(",", saved.SameName("0000000000000003")));
+            check("a phone that isn't", "", string.Join(",", saved.SameName("0000000000000002")));
+            System.IO.File.Delete(file);
+
             check("wifi beacon", "5061640101111213141516171842c3bc726f", Hex.Text(WifiMessage.Beacon(PcId, "B\u00fcro")));
             check("wifi PC key", "50616401031112131415161718d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf350185e895372df6221ea3a137557e473fddb6755f05bd507c3c533fce9c91285", Hex.Text(WifiMessage.PcKey(PcId, From('2', PcPublic).Public)));
             check("wifi welcome", "506164010411121314151617182122232425262728af31d05088ce68b5", Hex.Text(WifiMessage.Welcome(PcId, Session, PairingKey.Commitment(Hex.Parse(PhonePublic)), Key)));
@@ -47,6 +55,13 @@ namespace Padoru
             check("wifi unpair is read", true, WifiMessage.Read(unpair).IsUnpair);
             check("wifi unpair cut", true, WifiMessage.Read(unpair.Take(unpair.Length - 1).ToArray()) == null);
 
+            byte[] mode = Hex.Parse("506164010901020304050607082122232425262728020100000201008343f009331adeca");
+            check("wifi mode is read", "020100", Hex.Text(WifiMessage.Read(mode).State));
+            check("wifi mode signature", true, WifiMessage.Read(mode).IsSignedWith(Key));
+            check("wifi mode cut", true, WifiMessage.Read(mode.Take(mode.Length - 1).ToArray()) == null);
+            check("wifi mode to the phone", "506164010911121314151617182122232425262728020100000201026f1a1f29966a83c4",
+                Hex.Text(WifiMessage.Mode(PcId, Session, 258, new byte[] { 2, 1, 2 }, Key)));
+
             byte[] shared;
             string code;
             using (PairingKey pc = From('2', PcPublic))
@@ -60,7 +75,25 @@ namespace Padoru
 
             NewPhone(check);
             KnownPhone(check);
+            Modes(check);
             Unpairing(check);
+        }
+
+        static void Modes(Action<string, object, object> check)
+        {
+            var keys = new Dictionary<string, byte[]> { { PhoneId, Key } };
+            var heard = new List<string>();
+            var host = new WifiHost(PcId, keys, delegate { }, () => 0) { OnMode = (id, state) => heard.Add(Hex.Text(state)) };
+            byte[] session = SessionIn(Send(host, Hex.Parse(Join))[0]), state1 = { 4, 1, 0 };
+            check("wifi no mode before it's connected", true, host.Mode(PhoneId, state1) == null);
+            Send(host, WifiMessage.Mode(PhoneId, session, 1, state1, new byte[32]));
+            check("wifi mode needs the right key", 0, heard.Count);
+            byte[] genuine = WifiMessage.Mode(PhoneId, session, 1, state1, Key);
+            Send(host, genuine);
+            Send(host, genuine);
+            check("wifi mode can't be played back", "040100", string.Join(",", heard));
+            check("wifi mode alone connects", true, host.Welcome(PhoneId) != null);
+            check("wifi mode to the phone is numbered", false, host.Mode(PhoneId, state1).SequenceEqual(host.Mode(PhoneId, state1)));
         }
 
         static void NewPhone(Action<string, object, object> check)

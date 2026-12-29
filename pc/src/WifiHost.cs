@@ -26,7 +26,7 @@ namespace Padoru
         {
             public readonly byte[] Id = Random(8);
             public byte[] Commitment;
-            public uint LastCounter;
+            public uint LastCounter, SentCounter;
         }
 
         sealed class Pairing
@@ -55,6 +55,9 @@ namespace Padoru
 
         /// <summary>Called with the id of a phone that unpaired itself.</summary>
         public Action<string> OnUnpaired = delegate { };
+
+        /// <summary>Called with what a connected phone says about its mode.</summary>
+        public Action<string, byte[]> OnMode = delegate { };
 
         /// <summary>Called with a phone's id if it starts over while its user is being asked, which makes the question moot.</summary>
         public Action<string> OnStartedOver = delegate { };
@@ -113,7 +116,11 @@ namespace Padoru
             lock (keys)
             {
                 if (message.IsInput) return Accept(message) ? message.Report : null;
-                if (message.IsUnpair)
+                if (message.State != null)
+                {
+                    if (Accept(message)) OnMode(message.PhoneId, message.State);
+                }
+                else if (message.IsUnpair)
                 {
                     if (!Accept(message)) return null;
                     Unpair(message.PhoneId);
@@ -132,6 +139,16 @@ namespace Padoru
             {
                 Session session;
                 return sessions.TryGetValue(phoneId, out session) ? Welcome(phoneId, session) : null;
+            }
+        }
+
+        /// <summary>Tells a connected phone this PC's mode. Null if it isn't connected.</summary>
+        public byte[] Mode(string phoneId, byte[] state)
+        {
+            lock (keys)
+            {
+                Session session;
+                return sessions.TryGetValue(phoneId, out session) ? WifiMessage.Mode(pcId, session.Id, ++session.SentCounter, state, keys[phoneId]) : null;
             }
         }
 
@@ -202,7 +219,7 @@ namespace Padoru
                 joining.Remove(id);
                 pairings.Remove(id);
             }
-            return true;
+            return input.IsAccepted = true;
         }
 
         public static byte[] Random(int size)

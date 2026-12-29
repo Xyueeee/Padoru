@@ -19,6 +19,8 @@ import javax.crypto.spec.SecretKeySpec
  * 5. The phone sends signed input, each carrying the controller's whole state, so a lost one doesn't matter.
  * 6. The PC repeats the welcome while input arrives, so the phone knows it's still there.
  *
+ * Both sides also say how the user wants to connect, signed too. See [ModeSync].
+ *
  * To unpair, a connected phone sends a signed unpair. A PC that unpaired a phone just treats it as a new one.
  */
 object WifiProtocol {
@@ -32,10 +34,12 @@ object WifiProtocol {
     private const val INPUT = 5
     private const val REVEAL = 6
     private const val UNPAIR = 7
+    private const val MODE = 9 // 8 is only for the cable.
 
     private const val HEADER_SIZE = 5
     private const val ID_SIZE = 8
     private const val PUBLIC_KEY_SIZE = 64
+    private const val COUNTER_SIZE = 4
     private const val SIGNATURE_SIZE = 8
     private const val MAX_NAME = 40
 
@@ -49,6 +53,16 @@ object WifiProtocol {
             fun isFor(commitment: ByteArray, key: ByteArray): Boolean {
                 val end = packet.size - SIGNATURE_SIZE
                 return MessageDigest.isEqual(signature(packet.copyOf(end) + commitment, key), packet.copyOfRange(end, packet.size))
+            }
+        }
+
+        /** @property counter Goes up with every one, so that old ones can't be played back. */
+        class Mode(
+            override val pcId: String, val session: ByteArray, val counter: Int, val state: ModeSync.State, private val packet: ByteArray,
+        ) : Message {
+            fun isSignedWith(key: ByteArray): Boolean {
+                val end = packet.size - SIGNATURE_SIZE
+                return MessageDigest.isEqual(signature(packet.copyOf(end), key), packet.copyOfRange(end, packet.size))
             }
         }
     }
@@ -65,6 +79,13 @@ object WifiProtocol {
             WELCOME ->
                 if (length != body + ID_SIZE + SIGNATURE_SIZE) null
                 else Message.Welcome(pcId, packet.copyOfRange(body, body + ID_SIZE), packet)
+            MODE -> {
+                val state = body + ID_SIZE + COUNTER_SIZE
+                if (length != state + ModeSync.SIZE + SIGNATURE_SIZE) return null
+                val counter = ByteBuffer.wrap(packet, body + ID_SIZE, COUNTER_SIZE).order(ByteOrder.LITTLE_ENDIAN).getInt()
+                ModeSync.decode(packet.copyOfRange(state, state + ModeSync.SIZE))
+                    ?.let { Message.Mode(pcId, packet.copyOfRange(body, body + ID_SIZE), counter, it, packet) }
+            }
             else -> null
         }
     }
@@ -87,7 +108,13 @@ object WifiProtocol {
         return packet + signature(packet, key)
     }
 
-    private fun bytes(number: Int) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(number).array()
+    /** Shares its [counter] with [input]. The [state] is from [ModeSync.encode]. */
+    fun mode(phoneId: String, session: ByteArray, counter: Int, state: ByteArray, key: ByteArray): ByteArray {
+        val packet = header(MODE) + phoneId.hexToBytes() + session + bytes(counter) + state
+        return packet + signature(packet, key)
+    }
+
+    private fun bytes(number: Int) = ByteBuffer.allocate(COUNTER_SIZE).order(ByteOrder.LITTLE_ENDIAN).putInt(number).array()
 
     private fun header(type: Int) = byteArrayOf('P'.code.toByte(), 'a'.code.toByte(), 'd'.code.toByte(), 1, type.toByte())
 

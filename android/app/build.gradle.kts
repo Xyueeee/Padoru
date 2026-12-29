@@ -12,8 +12,8 @@ android {
         applicationId = "com.padoru.controller"
         minSdk = 28 // First version where an app can act as a Bluetooth HID device
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     // Set by release.ps1. Without it, release builds are left unsigned.

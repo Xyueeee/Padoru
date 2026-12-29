@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -15,46 +14,68 @@ namespace Padoru
     /// </summary>
     sealed class PhonePad : IDisposable
     {
+        /// <summary>What the virtual controller knows any Bluetooth phone as.</summary>
+        public const string Id = "Bluetooth";
+
         const string ProductName = "Padoru";
         const int ReportSize = 14;
         const byte GamepadReportId = 1, PrivateReportId = 2;
         const int PrivateUsagePage = 0xFF00;
-        const int ClaimMs = 1000;
+        public const int ClaimMs = 1000;
+        const int LastMs = 300;
 
         readonly FileStream stream;
         readonly byte[] buffer = new byte[ReportSize];
-        readonly bool isPrivate;
         readonly Stopwatch sinceClaim = new Stopwatch();
         IAsyncResult pending, claim;
+        bool isClaimDue = true;
 
-        PhonePad(SafeFileHandle handle, bool isPrivate)
+        /// <summary>Whether this is the channel that games don't see.</summary>
+        public readonly bool IsPrivate;
+
+        /// <summary>Set this to ask the phone to use the private channel. Until then, this only listens.</summary>
+        public bool IsPicked;
+
+        /// <summary>Said once, instead of asking for input. Null once it's out.</summary>
+        public byte? Message;
+
+        /// <summary>False to leave the phone's own gamepad to games.</summary>
+        public bool MayClaim = true;
+
+        public PhonePad(SafeFileHandle handle, bool isPrivate)
         {
-            this.isPrivate = isPrivate;
+            IsPrivate = isPrivate;
             // A buffer of 1 means none. With a real one, closing would try to send what's left in it to a phone that's
             // gone, and fail again when the garbage collector closes it, which ends the whole app.
             stream = new FileStream(handle, isPrivate ? FileAccess.ReadWrite : FileAccess.Read, 1, true);
         }
 
-        /// <summary>Returns the connected phone, or null if there isn't one.</summary>
-        public static PhonePad Find()
+        /// <summary>Whether a read was started, so that nothing gets missed between calls.</summary>
+        public bool IsListening { get { return pending != null; } }
+
+        /// <summary>Everything that could be a phone. <see cref="Open"/> tells.</summary>
+        public static List<string> Paths()
         {
             Guid hid;
             HidD_GetHidGuid(out hid);
-            List<string> paths = Devices.Paths(hid);
-            // Windows only learns about the private channel when pairing, so phones paired before v1.1 don't have it.
-            return paths.Select(path => Open(path, true)).FirstOrDefault(pad => pad != null)
-                ?? paths.Select(path => Open(path, false)).FirstOrDefault(pad => pad != null);
+            return Devices.Paths(hid);
         }
 
-        static PhonePad Open(string path, bool isPrivate)
+        /// <summary>
+        /// Returns null if this isn't a phone running Padoru. Windows only learns about the private channel when pairing, so
+        /// phones paired before v1.1 only have the other one.
+        /// </summary>
+        public static PhonePad Open(string path)
         {
+            bool isPrivate;
             // Every phone model has its own hardware id, so go by the name Padoru gives itself.
             // Asking for no access first avoids disturbing keyboards and mice while looking.
             using (SafeFileHandle query = Devices.Open(path, 0, 0))
             {
                 var name = new StringBuilder(127);
                 if (query.IsInvalid || !HidD_GetProductString(query, name, name.Capacity * 2)) return null;
-                if (name.ToString() != ProductName || (UsagePage(query) == PrivateUsagePage) != isPrivate) return null;
+                if (name.ToString() != ProductName) return null;
+                isPrivate = UsagePage(query) == PrivateUsagePage;
             }
             SafeFileHandle handle = Devices.Open(path, isPrivate ? Devices.ReadWrite : Devices.Read, Devices.Overlapped);
             return handle.IsInvalid ? null : new PhonePad(handle, isPrivate);
@@ -87,40 +108,56 @@ namespace Padoru
 
         byte[] ReadReport(int timeoutMs)
         {
-            if (isPrivate && (!sinceClaim.IsRunning || sinceClaim.ElapsedMilliseconds >= ClaimMs)) Claim(true);
+            if (IsPrivate && IsPicked && Message != null)
+            {
+                if (Say(Message.Value))
+                {
+                    Message = null;
+                    isClaimDue = true;
+                }
+            }
+            else if (IsPrivate && IsPicked && MayClaim && (isClaimDue || sinceClaim.ElapsedMilliseconds >= ClaimMs)) isClaimDue = !Say(1);
             if (pending == null) pending = stream.BeginRead(buffer, 0, buffer.Length, null, null);
             if (!pending.AsyncWaitHandle.WaitOne(timeoutMs)) return null;
             IAsyncResult done = pending;
             pending = null;
             if (stream.EndRead(done) == 0) throw new IOException("The phone disconnected.");
             var report = (byte[])buffer.Clone();
-            if (isPrivate && report[0] == PrivateReportId) report[0] = GamepadReportId; // They only differ in that.
+            if (IsPrivate && report[0] == PrivateReportId) report[0] = GamepadReportId; // They only differ in that.
             return report;
         }
 
-        void Claim(bool wanted)
+        /// <summary>Says this last, if it can.</summary>
+        public void Tell(byte message)
+        {
+            if (!IsPrivate) return;
+            try
+            {
+                if (claim != null) claim.AsyncWaitHandle.WaitOne(LastMs);
+                if (Say(message)) claim.AsyncWaitHandle.WaitOne(LastMs);
+            }
+            catch (IOException) { } // The phone is gone.
+            catch (OperationCanceledException) { }
+        }
+
+        /// <summary>Returns false if the last one is still on its way.</summary>
+        bool Say(byte message)
         {
             sinceClaim.Restart();
             if (claim != null)
             {
-                if (!claim.IsCompleted) return;
-                stream.EndWrite(claim);
+                if (!claim.IsCompleted) return false;
+                IAsyncResult done = claim;
+                claim = null; // First, as it can only be ended once, even if this or the next one fails.
+                stream.EndWrite(done);
             }
-            claim = stream.BeginWrite(new[] { PrivateReportId, (byte)(wanted ? 1 : 0) }, 0, 2, null, null);
+            claim = stream.BeginWrite(new[] { PrivateReportId, message }, 0, 2, null, null);
+            return true;
         }
 
         public void Dispose()
         {
-            try
-            {
-                if (isPrivate)
-                {
-                    Claim(false);
-                    claim.AsyncWaitHandle.WaitOne(300);
-                }
-            }
-            catch (IOException) { } // The phone is gone.
-            catch (OperationCanceledException) { }
+            if (sinceClaim.IsRunning) Tell(0);
             stream.Dispose();
         }
 

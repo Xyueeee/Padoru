@@ -24,8 +24,9 @@ namespace Padoru
         sealed class Phone
         {
             public EndPoint Address;
-            public long LastInput, LastWelcome;
-            public bool Silent;
+            public string Id; // What others know it by, which says whether it's on a cable.
+            public long LastInput, LastSeen, LastWelcome;
+            public bool Silent = true; // Connected phones can also just say which mode they're in.
         }
 
         readonly string pcId;
@@ -37,6 +38,9 @@ namespace Padoru
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly Dictionary<string, Phone> phones = new Dictionary<string, Phone>();
         volatile bool closing;
+        readonly Dictionary<EndPoint, bool> tethered = new Dictionary<EndPoint, bool>(); // Asking Windows for every packet is slow.
+        volatile bool isCableThere;
+        NetworkInterface[] networks = new NetworkInterface[0];
 
         /// <param name="onReport">Called with a phone's id and its report, or null once it goes quiet.</param>
         public WifiLink(string pcId, WifiHost host, Action<string, byte[]> onReport, Action<Exception> onError)
@@ -52,6 +56,9 @@ namespace Padoru
             thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
             thread.Start();
         }
+
+        /// <summary>Whether a phone shares its network with this PC.</summary>
+        public bool IsCableThere { get { return isCableThere; } }
 
         public void Dispose()
         {
@@ -111,15 +118,39 @@ namespace Padoru
             var replies = new List<byte[]>();
             byte[] report = host.Handle(message, replies);
             foreach (byte[] reply in replies) Send(reply, from);
-            if (report == null) return;
+            if (!message.IsAccepted || message.IsUnpair) return;
 
+            bool isTethered = IsTethered(from);
             Phone phone;
             if (!phones.TryGetValue(message.PhoneId, out phone))
                 phones[message.PhoneId] = phone = new Phone { LastWelcome = clock.ElapsedMilliseconds };
-            phone.Address = from;
-            phone.LastInput = clock.ElapsedMilliseconds;
+            if (!from.Equals(phone.Address))
+            {
+                string id = (isTethered ? Wired.TetherPrefix : "") + message.PhoneId;
+                if (phone.Id != id && !phone.Silent) // It moved to or from the cable.
+                {
+                    phone.Silent = true;
+                    onReport(phone.Id, null);
+                }
+                phone.Id = id;
+                phone.Address = from;
+            }
+            phone.LastSeen = clock.ElapsedMilliseconds;
+            if (report == null) return;
+            phone.LastInput = phone.LastSeen;
             phone.Silent = false;
-            onReport(message.PhoneId, report);
+            onReport(phone.Id, report);
+        }
+
+        bool IsTethered(EndPoint phone)
+        {
+            bool isTethered;
+            if (tethered.TryGetValue(phone, out isTethered)) return isTethered;
+            try
+            {
+                return tethered[phone] = Tethering.Has(networks, ((IPEndPoint)phone).Address);
+            }
+            catch (NetworkInformationException) { return false; } // Just unplugged.
         }
 
         void CheckPhones(long now)
@@ -127,18 +158,20 @@ namespace Padoru
             foreach (var pair in phones.ToList())
             {
                 Phone phone = pair.Value;
-                long quiet = now - phone.LastInput;
-                if (quiet > SilentMs && !phone.Silent)
+                if (now - phone.LastInput > SilentMs && !phone.Silent)
                 {
                     phone.Silent = true;
-                    onReport(pair.Key, null);
+                    onReport(phone.Id, null);
                 }
-                if (quiet > ForgetMs) phones.Remove(pair.Key);
+                if (now - phone.LastSeen > ForgetMs) phones.Remove(pair.Key);
                 else if (now - phone.LastWelcome >= WelcomeMs)
                 {
                     phone.LastWelcome = now;
                     byte[] welcome = host.Welcome(pair.Key);
-                    if (welcome != null) Send(welcome, phone.Address);
+                    if (welcome == null) continue;
+                    Send(welcome, phone.Address);
+                    byte[] mode = host.Mode(pair.Key, ModeSync.Current.StateFor(phone.Id));
+                    if (mode != null) Send(mode, phone.Address);
                 }
             }
         }
@@ -147,7 +180,14 @@ namespace Padoru
         void Announce()
         {
             byte[] beacon = WifiMessage.Beacon(pcId, Environment.MachineName);
-            foreach (NetworkInterface network in NetworkInterface.GetAllNetworkInterfaces())
+            networks = NetworkInterface.GetAllNetworkInterfaces();
+            tethered.Clear();
+            bool isThere = networks.Any(n => n.OperationalStatus == OperationalStatus.Up && Tethering.IsAdapter(n.Description));
+            if (isThere != isCableThere) Log.Write(!isThere ? "Tethering: the phone's network is gone."
+                : ModeSync.Allows(ModeSync.Current.Mode, Wired.TetherPrefix) ? "Tethering: a phone shares its network. Waiting for Padoru on it."
+                : "Tethering: a phone shares its network, but USB Tethering isn't the chosen connection, so this doesn't use it.");
+            isCableThere = isThere;
+            foreach (NetworkInterface network in networks)
             {
                 if (network.OperationalStatus != OperationalStatus.Up || network.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
                 foreach (UnicastIPAddressInformation address in network.GetIPProperties().UnicastAddresses)

@@ -36,7 +36,7 @@ try {
     if ($LASTEXITCODE) { throw 'The PC app failed to build. If Padoru.exe is open, close it and try again.' }
 
     $env:PADORU_KEYSTORE = $Keystore
-    & "$PSScriptRoot\android\gradlew.bat" -p "$PSScriptRoot\android" :core:test :app:assembleRelease --console=plain -q
+    & "$PSScriptRoot\android\gradlew.bat" -p "$PSScriptRoot\android" --no-build-cache --rerun-tasks :core:test :app:assembleRelease --console=plain -q
     if ($LASTEXITCODE) { throw 'The Android app failed to build. Check the signing key password.' }
 }
 finally {
