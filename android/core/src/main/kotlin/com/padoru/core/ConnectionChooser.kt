@@ -18,22 +18,42 @@ class ConnectionChooser {
     enum class Bluetooth { UNAVAILABLE, READY, CONNECTED }
 
     private var current = Connection.WIFI
+    private var inUse: Connection? = null
     private var startedMs: Long? = null
     private var steadySince: Long? = null
 
-    /** Forgets what happened before, so that Wi-Fi goes first again. */
-    fun reset() {
+    /** Whether the cable works while the user pairs over Wi-Fi, so that it goes on after that. */
+    private var isCableKept = false
+
+    /** How good the last connection was that worked. */
+    private var reached = 0
+
+    /** Whether a lost connection is waited for, although a worse one works. [choose] says which, but it isn't there. */
+    var isWaiting = false
+        private set
+
+    /**
+     * Forgets what happened before, so that Wi-Fi goes first again.
+     *
+     * @param inUse What works right now. It only stays if the user doesn't want to leave that for a better one.
+     */
+    fun reset(inUse: Connection? = null) {
+        this.inUse = inUse
         current = Connection.WIFI
         startedMs = null
         steadySince = null
+        reached = 0
+        isCableKept = false
+        isWaiting = false
     }
 
     /**
      * Call this regularly, as time matters too.
      *
      * @param isIdle Whether nobody plays right now. See [Idle].
+     * @param moves What the user allows. Something that never worked doesn't count as a move.
      */
-    fun choose(mode: Mode, isWired: Boolean, wifi: Wifi, bluetooth: Bluetooth, isIdle: Boolean, nowMs: Long): Connection {
+    fun choose(mode: Mode, isWired: Boolean, wifi: Wifi, bluetooth: Bluetooth, isIdle: Boolean, nowMs: Long, moves: ModeSync.Moves = ModeSync.Moves(up = true, down = true)): Connection {
         if (mode != Mode.AUTOMATIC) {
             reset() // So that it starts over once it's automatic again.
             return when (mode) {
@@ -42,20 +62,42 @@ class ConnectionChooser {
                 else -> Connection.WIFI
             }
         }
+        inUse?.takeIf { !moves.up }?.let { current = it }
+        inUse = null
         val started = startedMs ?: nowMs.also { startedMs = it }
         steadySince = if (wifi != Wifi.CONNECTED) null else steadySince ?: nowMs
         val isOnWorkingBluetooth = current == Connection.BLUETOOTH && bluetooth == Bluetooth.CONNECTED
         val isOnWorkingWifi = current == Connection.WIFI && (wifi == Wifi.CONNECTED || wifi == Wifi.TETHERED)
+        val mayLeave = isIdle && moves.up
+        val before = current
+        val isPairing = wifi == Wifi.PAIRING
         current = when {
-            isWired && (isIdle || !isOnWorkingBluetooth && !isOnWorkingWifi) -> Connection.WIRED
-            wifi == Wifi.PAIRING -> Connection.WIFI // The user has to see the code.
+            isPairing -> Connection.WIFI // The user has to see the code. What works stays in use meanwhile.
+            isWired && (mayLeave || isCableKept || !isOnWorkingBluetooth && !isOnWorkingWifi) -> Connection.WIRED
             wifi == Wifi.UNUSED && bluetooth != Bluetooth.UNAVAILABLE -> Connection.BLUETOOTH
-            isOnWorkingBluetooth && !isIdle -> Connection.BLUETOOTH
+            isOnWorkingBluetooth && !mayLeave -> Connection.BLUETOOTH
             wifi == Wifi.TETHERED || bluetooth == Bluetooth.UNAVAILABLE -> Connection.WIFI
             isOnWorkingBluetooth && steadySince.let { it == null || nowMs - it < STEADY_MS } -> Connection.BLUETOOTH
             wifi == Wifi.SEARCHING && (current != Connection.WIFI || nowMs - started >= FIND_MS) -> Connection.BLUETOOTH
             else -> Connection.WIFI
         }
+        isCableKept = isWired && isPairing && (isCableKept || before == Connection.WIRED)
+        val level = when {
+            current == Connection.WIRED || wifi == Wifi.TETHERED -> 3
+            current == Connection.WIFI -> 2
+            else -> 1
+        }
+        isWaiting = !moves.down && level < reached && !isPairing
+        if (isWaiting) {
+            current = if (before == Connection.BLUETOOTH) Connection.WIFI else before
+            return current
+        }
+        val isWorking = when (current) {
+            Connection.WIRED -> isWired
+            Connection.WIFI -> wifi == Wifi.CONNECTED || wifi == Wifi.TETHERED
+            Connection.BLUETOOTH -> bluetooth == Bluetooth.CONNECTED
+        }
+        if (isWorking) reached = level
         return current
     }
 

@@ -12,8 +12,8 @@ android {
         applicationId = "com.padoru.controller"
         minSdk = 28 // First version where an app can act as a Bluetooth HID device
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
 
     // Set by release.ps1. Without it, release builds are left unsigned.
@@ -27,6 +27,12 @@ android {
             keyPassword = password
         }
         buildTypes.getByName("release") { signingConfig = signingConfigs.getByName("release") }
+    }
+
+    // Unsigned builds, for testing next to the released app, which Android wouldn't let them replace.
+    buildTypes.getByName("debug") {
+        applicationIdSuffix = ".test"
+        versionNameSuffix = "-test"
     }
 
     compileOptions {

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 
 namespace Padoru
@@ -10,12 +11,12 @@ namespace Padoru
         {
             string adopted = "";
             var pc = new ModeSync(mode, isNew, delegate { }) { OnAdopted = before => adopted = ", was " + before };
-            pc.Hear("phone", theirs, isTheirsNew);
+            pc.Hear(theirs, isTheirsNew);
             return pc.Mode + (pc.IsNew ? ", new" : "") + adopted;
         }
 
         /// <summary>The phone's half, as in its ModeSync.kt.</summary>
-        sealed class Phone
+        public sealed class Phone
         {
             public ConnectionMode Mode;
             public bool IsNew;
@@ -49,7 +50,7 @@ namespace Padoru
                         for (int i = 0; i < 2; i++)
                         {
                             phone.Hear(pc.Mode, pc.IsNew);
-                            pc.Hear("phone", phone.Mode, phone.IsNew);
+                            pc.Hear(phone.Mode, phone.IsNew);
                         }
                         phone.Hear(pc.Mode, pc.IsNew);
                         check(from + " to " + to + (isOnPc ? " on the PC" : " on the phone"), to + " " + to + " False False",
@@ -81,14 +82,14 @@ namespace Padoru
                     if (isOver || random.Next(2) == 0) toPhone.Enqueue(Tuple.Create(pc.Mode, pc.IsNew));
                     if (isOver || random.Next(2) == 0) toPc.Enqueue(Tuple.Create(phone.Mode, phone.IsNew));
                     if (toPhone.Count > 0 && (isOver || random.Next(2) == 0)) { var m = toPhone.Dequeue(); phone.Hear(m.Item1, m.Item2); }
-                    if (toPc.Count > 0 && (isOver || random.Next(2) == 0)) { var m = toPc.Dequeue(); pc.Hear("phone", m.Item1, m.Item2); }
+                    if (toPc.Count > 0 && (isOver || random.Next(2) == 0)) { var m = toPc.Dequeue(); pc.Hear(m.Item1, m.Item2); }
                 }
                 while (toPhone.Count > 0) { var m = toPhone.Dequeue(); phone.Hear(m.Item1, m.Item2); }
-                while (toPc.Count > 0) { var m = toPc.Dequeue(); pc.Hear("phone", m.Item1, m.Item2); }
+                while (toPc.Count > 0) { var m = toPc.Dequeue(); pc.Hear(m.Item1, m.Item2); }
                 for (int i = 0; i < 3; i++)
                 {
                     phone.Hear(pc.Mode, pc.IsNew);
-                    pc.Hear("phone", phone.Mode, phone.IsNew);
+                    pc.Hear(phone.Mode, phone.IsNew);
                 }
                 ConnectionMode end = pc.Mode;
                 if (end != phone.Mode || pc.IsNew || phone.IsNew) fights++;
@@ -97,7 +98,7 @@ namespace Padoru
                 ConnectionMode last = All[random.Next(All.Length)];
                 pc.Pick(last);
                 phone.Hear(pc.Mode, pc.IsNew);
-                pc.Hear("phone", phone.Mode, phone.IsNew);
+                pc.Hear(phone.Mode, phone.IsNew);
                 if (pc.Mode != last || phone.Mode != last || pc.IsNew) lost++;
             }
             check("they never keep fighting", 0, fights);
@@ -110,47 +111,9 @@ namespace Padoru
             foreach (ConnectionMode mode in All)
                 for (int i = 0; i < phones.Length; i++)
                     check(phones[i] + " in " + mode, mode == ConnectionMode.Automatic || (int)mode == i + 1, ModeSync.Allows(mode, phones[i]));
-            check("tells the phone that automatic takes tethering", (byte)2, new ModeSync(ConnectionMode.Automatic, false, delegate { }).StateFor("x")[2]);
-            check("Bluetooth from an older version", true, ModeSync.Allows(ConnectionMode.WiFi, PhonePad.Id));
-            check("but not next to a plain controller", false, ModeSync.Allows(ConnectionMode.Plain, PhonePad.Id));
-        }
-
-        static void TwoPhones(Action<string, object, object> check)
-        {
-            long now = 0;
-            int changes = 0;
-            var pc = new ModeSync(ConnectionMode.Automatic, false, delegate { changes++; }, () => now) { OnAdopted = delegate { } };
-            for (int i = 0; i < 100; i++, now += 150)
-            {
-                pc.Hear("one", ConnectionMode.WiFi, false);
-                pc.Hear("two", ConnectionMode.Midi, false);
-            }
-            check("two phones don't fight", "WiFi 1", pc.Mode + " " + changes);
-            pc.Hear("two", ConnectionMode.Midi, true);
-            pc.Hear("one", ConnectionMode.WiFi, false);
-            check("a new choice counts from any phone", ConnectionMode.Midi, pc.Mode);
-            pc.Pick(ConnectionMode.Tethering);
-            pc.Hear("one", ConnectionMode.Tethering, false);
-            pc.Hear("two", ConnectionMode.Midi, false);
-            check("nor against a choice made here", "Tethering False", pc.Mode + " " + pc.IsNew);
-            pc.Follow("two");
-            check("the mode of a phone that starts counts at once", ConnectionMode.Midi, pc.Mode);
-            pc.Hear("one", ConnectionMode.WiFi, false);
-            check("and that of the one before doesn't any more", ConnectionMode.Midi, pc.Mode);
-            pc.Follow("one");
-            now += 3000;
-            pc.Hear("two", ConnectionMode.Midi, false);
-            check("the other one counts once the first is gone", ConnectionMode.Midi, pc.Mode);
-        }
-
-        static void Bluetooth(Action<string, object, object> check)
-        {
-            var pc = new ModeSync(ConnectionMode.Automatic, false, delegate { });
-            check("an older phone says nothing over Bluetooth", false, pc.HearBluetooth(Hex.Parse("0101070800000000000000000000")));
-            check("a newer one does", true, pc.HearBluetooth(Hex.Parse("01017f0800000000000000000000")));
-            check("and it's taken over", ConnectionMode.Plain, pc.Mode);
-            check("without pressing anything", XboxReport.Pressed(XboxReport.FromPhone(Hex.Parse("0101070800000000000000000000"))),
-                XboxReport.Pressed(XboxReport.FromPhone(Hex.Parse("01017f0800000000000000000000"))));
+            check("tells the phone that automatic takes tethering", (byte)2, new ModeSync(ConnectionMode.Automatic, false, delegate { }).State(false)[2]);
+            check("Bluetooth from an older version", true, ModeSync.Allows(ConnectionMode.WiFi, "bluetooth:x"));
+            check("but not next to a plain controller", false, ModeSync.Allows(ConnectionMode.Plain, "bluetooth:x"));
         }
 
         public static void Run(Action<string, object, object> check)
@@ -173,7 +136,7 @@ namespace Padoru
                     {
                         if (pc.Mode == phone) isNew = false;
                         else if (pc.IsNew && !isNew) phone = pc.Mode;
-                        pc.Hear("phone", phone, isNew);
+                        pc.Hear(phone, isNew);
                     }
                     check("they end up the same, " + isPcNew + " " + isPhoneNew, (isPcNew && !isPhoneNew ? midi : wifi) + " False False",
                         (pc.Mode == phone ? phone.ToString() : "different") + " " + pc.IsNew + " " + isNew);
@@ -183,31 +146,36 @@ namespace Padoru
             FastChanges(check);
 
             Allowed(check);
-            TwoPhones(check);
-            Bluetooth(check);
 
             string saved = "";
             var sync = new ModeSync(ConnectionMode.Automatic, false, (m, n) => saved = m + " " + n);
             sync.Pick(midi);
             check("saves a choice", "Midi True", saved);
-            check("says it over the cable", "50616401090201", Hex.Text(sync.CableMessage("phone")).Substring(0, 14));
-            check("and over Bluetooth", (byte)0x12, sync.BluetoothMessage);
-            check("hears the phone over the cable", true, sync.HearCable("phone", Hex.Parse("50616401090401000102030405060708")));
+            check("and tells the phone", "2 1 0", string.Join(" ", sync.State(false)));
+            check("or that there's no place for it, which older versions take for an old mode", "2 2 3", string.Join(" ", sync.State(true)));
+            check("which doesn't count as told", true, sync.IsNew);
+            byte[] who = Hex.Parse("0100800a1b2c3d4e5f6072590000");
+            check("a phone says who it is over Bluetooth", "0a1b2c3d4e5f6072", ModeSync.IdentityOf(who));
+            check("and what it is", "- False True", string.Join(" ", new byte[] { 0, 2, 1 }.Select(kind =>
+            {
+                var said = (byte[])who.Clone();
+                said[12] = kind;
+                return (ModeSync.IsTablet(said) == null ? "-" : ModeSync.IsTablet(said).ToString()) + (ModeSync.IdentityOf(said) == null ? "!" : "");
+            })));
+            who[5] ^= 1;
+            check("not if that got damaged", true, ModeSync.IdentityOf(who) == null);
+            check("and input isn't that", true, ModeSync.IdentityOf(Hex.Parse("0107f80a1b2c3d4e5f6072590000")) == null);
+            check("nor from an older app", true, ModeSync.IdentityOf(new byte[14]) == null);
+            check("which phones can say it", "True False", ModeSync.KnowsItself(Hex.Parse("0107f808" + new string('0', 20))) + " " + ModeSync.KnowsItself(Hex.Parse("01077808" + new string('0', 20))));
+            check("over Bluetooth in one byte", (byte)0x12, sync.BluetoothMessage);
+            check("hears the phone", true, sync.Hear(new byte[] { 4, 1, 0 }));
             check("and takes it over", wifi, sync.Mode);
-            check("ignores a mode it doesn't know", false, sync.HearCable("phone", Hex.Parse("50616401090701000102030405060708")));
-            check("knows which phone is on the cable", "0102030405060708", sync.DeviceOf("phone"));
-            check("which can also be on the network", "0102030405060708", sync.DeviceOf("tether:0102030405060708"));
-            sync.IsReplaced = phone => phone == "phone";
-            check("tells a phone that another took over", "True False", (sync.StateFor("phone")[2] == 3) + " " + (sync.StateFor("other")[2] == 3));
-            check("and other messages", false, sync.HearCable("phone", Hex.Parse("01010008ff7f00000000000000ff")));
+            check("ignores a mode it doesn't know", false, sync.Hear(new byte[] { 7, 1, 0 }));
+            check("and a message of another size", false, sync.Hear(new byte[] { 1, 1 }));
 
             check("a plain controller is left alone", false, new ModeSync(ConnectionMode.Plain, false, delegate { }).MayUseBluetooth);
             check("tethering that's missing", true, ModeSync.Waiting(ConnectionMode.Tethering, true).StartsWith("Waiting for USB Tethering"));
             check("automatic doesn't ask for it", false, ModeSync.Waiting(ConnectionMode.Automatic, true).Contains("Tethering"));
-            check("says how to use the cable", true, ModeSync.Connected(ConnectionMode.Automatic, "Wi-Fi", true).Contains("Set up"));
-            check("not if it's set up", false, ModeSync.Connected(ConnectionMode.Automatic, "Wi-Fi", false).Contains("Set up"));
-            check("nor while the cable is used", false, ModeSync.Connected(ConnectionMode.Automatic, "Wired (MIDI)", true).Contains("Set up"));
-            check("nor if the user chose Wi-Fi", false, ModeSync.Connected(ConnectionMode.WiFi, "Wi-Fi", true).Contains("Set up"));
             check("which doesn't matter on Wi-Fi", true, ModeSync.Waiting(wifi, true).StartsWith("Waiting for Wi-Fi"));
         }
     }

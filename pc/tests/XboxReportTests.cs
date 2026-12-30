@@ -46,14 +46,34 @@ namespace Padoru
             Check("short reports are ignored", true, XboxReport.FromPhone(new byte[] { 1, 0, 0 }) == null);
 
             WifiHostTests.Run(Check);
-            SharedPadTests.Run(Check);
+            MidiPortTests.Run(Check);
+            PairingsTests.Run(Check);
+            PersistentTests.Run(Check);
+            WatcherTests.Run(Check);
+            DeviceBookTests.Run(Check);
+            ControllersTests.Run(Check);
+            PlayersTests.Run(Check);
             DriverInstallerTests.Run(Check);
             UsbPhonesTests.Run(Check);
+            CableUseTests.Run(Check);
+            HandoverTests.Run(Check);
+            LinkLogTests.Run(Check);
+            Check("nothing is used", false, XboxReport.IsUsed(XboxReport.Neutral));
+            Check("a worn stick doesn't count", false, XboxReport.IsUsed(XboxReport.FromPhone(Phone(lx: 5000, ry: -5000, lt: 10))));
+            Check("a button counts", true, XboxReport.IsUsed(XboxReport.FromPhone(Phone(buttons: 1))));
+            Check("so does a stick", true, XboxReport.IsUsed(XboxReport.FromPhone(Phone(ry: -20000))));
+            Check("and a trigger", true, XboxReport.IsUsed(XboxReport.FromPhone(Phone(rt: 60))));
             WiredTests.Run(Check);
             ModeSyncTests.Run(Check);
             LogTests.Run(Check);
             FocusKeeperTests.Run(Check);
             PhonePadTests.Run(Check);
+            BluetoothPhonesTests.Run(Check);
+            AdoptionsTests.Run(Check);
+            PlacesTests.Run(Check);
+            GuidesTests.Run(Check);
+            SettingsTests.Run(Check);
+            SafeFileTests.Run(Check);
 
             Console.WriteLine(failures == 0 ? "All passed" : failures + " failed");
             return failures == 0 ? 0 : 1;
@@ -77,7 +97,7 @@ namespace Padoru
 
         static void Check(string name, object expected, object actual)
         {
-            if (expected.Equals(actual)) return;
+            if (Equals(expected, actual)) return;
             failures++;
             Console.WriteLine("FAIL " + name + ": expected " + expected + ", got " + actual);
         }

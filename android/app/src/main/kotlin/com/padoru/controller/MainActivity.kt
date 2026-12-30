@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,6 +20,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -35,6 +37,7 @@ import com.padoru.core.ConnectionChooser
 import com.padoru.core.ConnectionChooser.Connection
 import com.padoru.core.GamepadState
 import com.padoru.core.GamepadTransport
+import com.padoru.core.Handover
 import com.padoru.core.Idle
 import com.padoru.core.Mode
 import com.padoru.core.ModeSync
@@ -55,18 +58,25 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val chooser = ConnectionChooser()
     private val idle = Idle()
+    private val handover = Handover()
     private val bluetoothPause = BluetoothPause()
 
-    /** The only connection in use, or games would see two controllers. Null while the app isn't open. */
+    /** The chosen connection. Null while the app isn't open. Until it works, [Handover.kept] is in use next to it. */
     private var connection: Connection? = null
+
+    /** The one that worked when this looked last, or null. */
+    private var inUse: Connection? = null
     private var held = GamepadState()
 
     /** The id of the only PC that may change the mode. */
     private var inCharge: String? = null
     private var isShown = false
+    private var wasDark = false
 
-    /** Another phone connected later. This one stays away until the user wants it back, or they'd keep taking turns. */
+    /** The PC has no place for this phone. It stays away until the user wants it back, or phones would keep taking turns. */
     private var isReplaced = false
+
+    private var leave = ModeSync.Leave.REPLACED
 
     /** What to go back to if the user cancels pairing. */
     private var afterPermission: (() -> Unit)? = null
@@ -82,10 +92,29 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        val look = Look.of(base)
+        if (look == Look.SYSTEM) return
+        applyOverrideConfiguration(Configuration().apply {
+            fontScale = 0f // Not set, so it stays the user's.
+            uiMode = if (look == Look.DARK) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        })
+    }
+
+    private fun isDark() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    /** When Android's theme changes, this only follows here, as starting over disconnects for a moment. */
+    override fun onRestart() {
+        super.onRestart()
+        if (isDark() != wasDark) main.post(::recreate)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        wasDark = isDark()
         val app = application as PadoruApp
         modes = app.modes
         gamepad = app.gamepad
@@ -94,13 +123,13 @@ class MainActivity : Activity() {
         pad = PadView(this) {
             held = it
             idle.update(it, SystemClock.uptimeMillis())
-            transport(connection)?.send(it)
+            for (used in setOfNotNull(connection, handover.kept, handover.helper)) transport(used)?.send(it)
         }
         val density = resources.displayMetrics.density
         statusText = TextView(this).apply {
             gravity = Gravity.CENTER
             textSize = 13f
-            maxLines = 3
+            maxLines = 4
             maxWidth = (200 * density).toInt()
             minHeight = (48 * density).toInt()
             setOnClickListener { onStatusTapped() }
@@ -119,13 +148,18 @@ class MainActivity : Activity() {
         super.onStart()
         isShown = true
         isReplaced = false
-        gamepad.onReplaced = { leaveTo(Connection.BLUETOOTH) }
-        wifi.onReplaced = { leaveTo(Connection.WIFI) }
-        usb.onReplaced = { leaveTo(Connection.WIRED) }
+        modes.wantsBack = false
+        gamepad.onReplaced = { leaveTo(Connection.BLUETOOTH, it) }
+        wifi.onReplaced = { leaveTo(Connection.WIFI, it) }
+        usb.onReplaced = { leaveTo(Connection.WIRED, it) }
         gamepad.onStatus = ::showStatus
         wifi.onStatus = ::showWifiStatus
         usb.onChange = ::update
         usb.onNext = ::showNext
+        usb.onLeaving = {
+            handover.leave(Connection.WIRED)
+            update()
+        }
         modes.onAdopted = { main.post(::showAdopted) }
         registerReceiver(bluetoothSwitched, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
         wifiStatus = WifiGamepad.Status.Searching
@@ -148,6 +182,7 @@ class MainActivity : Activity() {
         usb.stop()
         usb.onChange = null
         usb.onNext = null
+        usb.onLeaving = null
         super.onStop()
     }
 
@@ -155,21 +190,26 @@ class MainActivity : Activity() {
     private fun disconnect() {
         pad.releaseAll()
         connection = null
+        inUse = null
+        used = emptySet()
+        handover.stop()
         usb.use(false)
-        wifi.use(false)
+        wifi.use(false, isChosen = false)
         gamepad.stop()
         wifi.stop()
     }
 
     /** @param from The connection that the PC said it on, as it's an old message if this uses another one by now. */
-    private fun leaveTo(from: Connection) {
-        if (!isShown || isReplaced || connection != from) return
+    private fun leaveTo(from: Connection, leave: ModeSync.Leave) {
+        if (!isShown || isReplaced || from !in setOf(connection, handover.kept, handover.helper)) return
         isReplaced = true
+        this.leave = leave
         disconnect()
         showStatus()
     }
 
     private fun comeBack() {
+        if (leave == ModeSync.Leave.REMOVED) modes.wantsBack = true
         isReplaced = false
         wifiStatus = WifiGamepad.Status.Searching
         status = Status.Starting
@@ -228,28 +268,37 @@ class MainActivity : Activity() {
         }
         val bluetoothState = when {
             !hasPermission() || !gamepad.isSetUp -> ConnectionChooser.Bluetooth.UNAVAILABLE
-            connection == Connection.BLUETOOTH && status is Status.Connected -> ConnectionChooser.Bluetooth.CONNECTED
+            isOnBluetooth() && status is Status.Connected -> ConnectionChooser.Bluetooth.CONNECTED
             else -> ConnectionChooser.Bluetooth.READY
         }
         val now = SystemClock.uptimeMillis()
         val isIdle = idle.isIdle(now)
-        wifi.mayMove = isIdle
-        val best = chooser.choose(modes.mode, isWired(), wifiState, bluetoothState, isIdle, now)
-        if (best != connection) switchTo(best)
+        wifi.mayMove = isIdle && modes.moves.up || chooser.isWaiting
+        val best = chooser.choose(modes.mode, isWired(), wifiState, bluetoothState, isIdle, now, modes.moves)
+        if (best != connection) {
+            holdOn()
+            Log.i(TAG, "connection: $connection to $best, mode=${modes.mode} wifi=$wifiState bluetooth=$bluetoothState wired=${isWired()}")
+            connection = best
+        }
+        val before = handover.kept
+        val isWorking = isWorking(best)
+        val kept = handover.update(modes.mode, isWorking, working(), now, hasPermission() && gamepad.isSetUp)
+        if (kept != before) Log.i(TAG, "kept: $before to $kept, helper=${handover.helper}")
+        inUse = if (isWorking) best else kept?.takeIf { it in working() }
         val pc = PcList.inCharge(modes.mode, usb.pcId, wifi.target?.id)
         if (pc != inCharge) {
             inCharge = pc
             usb.talkTo(pc)
             wifi.talkTo(pc)
         }
-        usb.use(best == Connection.WIRED && isWired())
+        useOnly(best, isWorking, kept)
         showStatus()
         main.postDelayed(updateRunnable, UPDATE_MS)
     }
 
     private fun pauseBluetooth() {
-        val isConnected = connection == Connection.BLUETOOTH && status is Status.Connected
-        if (!bluetoothPause.update(isInFront(), isConnected, SystemClock.uptimeMillis())) return
+        val isConnected = isOnBluetooth() && status is Status.Connected
+        if (!bluetoothPause.update(isInFront(), isConnected, SystemClock.uptimeMillis(), usb.isNew)) return
         if (bluetoothPause.isPaused) {
             gamepad.stop()
             status = Status.Starting
@@ -271,15 +320,42 @@ class MainActivity : Activity() {
         else -> false
     }
 
-    private fun switchTo(new: Connection) {
-        connection = new
-        if (new != Connection.BLUETOOTH) {
+    /** Everything that could send input to the PC now, chosen or not. */
+    private fun working() = setOfNotNull(
+        Connection.WIRED.takeIf { usb.pcName != null },
+        Connection.WIFI.takeIf { wifi.isLinked },
+        Connection.BLUETOOTH.takeIf { status is Status.Connected },
+    )
+
+    /** Whether it works in the way that the user chose, which the PC also takes. */
+    private fun isWorking(chosen: Connection) = when (chosen) {
+        Connection.WIRED -> isWired()
+        Connection.WIFI -> wifiStatus == WifiGamepad.Status.Connected && wifi.isLinked && !chooser.isWaiting // Then it's for tethering.
+        Connection.BLUETOOTH -> (status as? Status.Connected)?.let { it.isXbox || modes.mode == Mode.PLAIN || handover.kept == null } ?: false
+    }
+
+    private fun isOnBluetooth() = connection == Connection.BLUETOOTH || handover.kept == Connection.BLUETOOTH || handover.helper == Connection.BLUETOOTH
+
+    /** What works now stays until the next one does. */
+    private fun holdOn() {
+        inUse?.takeIf { it in working() }?.let(handover::start)
+    }
+
+    private var used = emptySet<Connection>()
+
+    private fun useOnly(chosen: Connection, isWorking: Boolean, kept: Connection?) {
+        val before = used
+        used = setOfNotNull(chosen.takeIf { isWorking || it == Connection.BLUETOOTH }, kept, handover.helper)
+        for (new in used - before) transport(new)?.send(held) // First, or a button that's held would be let go of for a moment.
+        usb.use(Connection.WIRED in used)
+        wifi.use(Connection.WIFI in used, isChosen = chosen == Connection.WIFI)
+        if (Connection.BLUETOOTH in used) {
+            // Only once. If it's off or doesn't work, that's reported, which leads here again.
+            if (Connection.BLUETOOTH !in before) startBluetooth()
+        } else if (Connection.BLUETOOTH in before) {
             gamepad.stop()
             status = Status.Starting
         }
-        wifi.use(new == Connection.WIFI)
-        startBluetooth()
-        transport(new)?.send(held)
     }
 
     /** The user chose this here. */
@@ -296,10 +372,11 @@ class MainActivity : Activity() {
     }
 
     private fun showMode() {
+        holdOn()
         agreeOnPc()
         wifi.modeChanged()
         usb.talkTo(inCharge) // Also tells it about the mode right away.
-        chooser.reset()
+        chooser.reset(inUse)
         idle.reset() // It was the user who changed something, so nothing has to wait.
         update()
     }
@@ -340,7 +417,7 @@ class MainActivity : Activity() {
     }
 
     private fun startBluetooth() {
-        if (connection == Connection.BLUETOOTH && hasPermission() && !bluetoothPause.isPaused) gamepad.start()
+        if (isOnBluetooth() && hasPermission() && !bluetoothPause.isPaused) gamepad.start()
     }
 
     private fun showWifiStatus(new: WifiGamepad.Status) {
@@ -355,14 +432,27 @@ class MainActivity : Activity() {
     }
 
     private fun showStatus() {
-        if (isReplaced) statusText.setText(R.string.status_replaced)
-        else statusText.text = when (connection) {
-            Connection.WIRED ->
-                if (isWired()) getString(R.string.status_wired, usb.pcName, nameOf(if (usb.isMidi) Mode.MIDI else Mode.WINUSB))
-                else getString(if (modes.mode == Mode.MIDI) R.string.status_midi_waiting else R.string.status_winusb_waiting)
-            Connection.WIFI -> wifiText()
-            Connection.BLUETOOTH -> if (hasPermission()) bluetoothText() else getString(R.string.status_permission)
-            null -> return
+        if (isReplaced) statusText.setText(
+            when (leave) {
+                ModeSync.Leave.FULL -> R.string.status_full
+                ModeSync.Leave.REMOVED -> R.string.status_removed
+                ModeSync.Leave.REPLACED -> R.string.status_replaced
+            },
+        )
+        else {
+            val text = when (connection) {
+                Connection.WIRED ->
+                    if (isWired()) getString(R.string.status_wired, usb.pcName, nameOf(if (usb.isMidi) Mode.MIDI else Mode.WINUSB))
+                    else if (modes.mode == Mode.AUTOMATIC) getString(R.string.status_cable_waiting)
+                    else getString(if (modes.mode == Mode.MIDI) R.string.status_midi_waiting else R.string.status_winusb_waiting)
+                Connection.WIFI -> if (chooser.isWaiting && wifiStatus == WifiGamepad.Status.Connected) getString(R.string.status_tethering_waiting) else wifiText()
+                Connection.BLUETOOTH -> if (hasPermission()) bluetoothText() else getString(R.string.status_permission)
+                null -> return
+            }
+            val meanwhile = modeInUse()?.takeIf { inUse != null && connection?.let(::isWorking) == false }
+            val shown = if (meanwhile == null) text else getString(R.string.status_meanwhile, nameOf(meanwhile), text)
+            // This is called all the time, and setting it again would draw the whole screen again.
+            if (statusText.text.toString() != shown) statusText.text = shown
         }
     }
 
@@ -419,15 +509,28 @@ class MainActivity : Activity() {
             choices += marked(name, mode in options) to { pickOption(title, options) }
         }
         choices += getString(R.string.pick_pc) to ::pickPc
+        choices += getString(R.string.theme) to ::pickLook
         choose(R.string.connection, choices)
     }
 
+    private fun pickLook() {
+        val current = Look.of(this)
+        choose(R.string.theme, Look.entries.map { look ->
+            marked(getString(look.title), look == current) to {
+                if (look != current) {
+                    look.save(this)
+                    recreate()
+                }
+            }
+        })
+    }
+
     /** What's connected right now, or null if nothing is. */
-    private fun modeInUse(): Mode? = when {
-        connection == Connection.WIRED && isWired() -> if (usb.isMidi) Mode.MIDI else Mode.WINUSB
-        connection == Connection.WIFI && wifiStatus == WifiGamepad.Status.Connected -> if (wifi.isTethered) Mode.TETHERING else Mode.WIFI
-        connection == Connection.BLUETOOTH && status is Status.Connected -> Mode.BLUETOOTH
-        else -> null
+    private fun modeInUse(): Mode? = when (inUse) {
+        Connection.WIRED -> if (usb.isMidi) Mode.MIDI else Mode.WINUSB
+        Connection.WIFI -> if (wifi.isTethered) Mode.TETHERING else Mode.WIFI
+        Connection.BLUETOOTH -> if (modes.mode == Mode.PLAIN) Mode.PLAIN else Mode.BLUETOOTH
+        null -> null
     }
 
     private fun pickOption(title: Int, options: List<Mode>) =
@@ -463,7 +566,15 @@ class MainActivity : Activity() {
         else -> null
     }
 
-    private fun turnOnBluetooth() = startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQUEST_ENABLE)
+    private fun turnOnBluetooth() = askAndroid(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQUEST_ENABLE)
+
+    private fun askAndroid(question: Intent, code: Int) {
+        try {
+            startActivityForResult(question, code)
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "no Bluetooth here", e) // The status says so too.
+        }
+    }
 
     /** @param then What the user wanted it for, once it's allowed. */
     private fun askForPermission(then: () -> Unit) {
@@ -497,7 +608,7 @@ class MainActivity : Activity() {
     /** Android only lets the user change the phone's USB mode, so this gets them as close to it as possible. */
     private fun showNext(next: CableProtocol.Next) {
         if (next == CableProtocol.Next.TETHERING) {
-            openTethering()
+            if (!wifi.isTethered) openTethering() // The user may have been faster. The page would only cover the controller.
             return
         }
         val hasPage = Build.MANUFACTURER.lowercase() in HAS_USB_PAGE
@@ -534,7 +645,7 @@ class MainActivity : Activity() {
             choices += nameOf(pc.name.ifEmpty { null }) to { unpair(pc) }
         }
         // Android doesn't let apps remove Bluetooth pairings.
-        choices += getString(R.string.unpair_bluetooth) to { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+        choices += getString(R.string.unpair_bluetooth) to { openSettings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS), Settings.ACTION_SETTINGS) }
         choose(R.string.unpair, choices)
     }
 
@@ -574,7 +685,7 @@ class MainActivity : Activity() {
         gamepad.waitForNewPc()
         val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
             .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 180)
-        startActivityForResult(intent, REQUEST_DISCOVERABLE)
+        askAndroid(intent, REQUEST_DISCOVERABLE)
     }
 
     private fun hasPermission() = Build.VERSION.SDK_INT < 31 ||
@@ -598,6 +709,7 @@ class MainActivity : Activity() {
     }
 
     private companion object {
+        const val TAG = "Padoru"
         const val UPDATE_MS = 500L
         val WIRED = listOf(Mode.WINUSB, Mode.MIDI, Mode.TETHERING)
         val WIRELESS = listOf(Mode.WIFI, Mode.BLUETOOTH, Mode.PLAIN)

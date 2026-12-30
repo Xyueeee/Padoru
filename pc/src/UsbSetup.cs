@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -9,6 +10,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace Padoru
 {
@@ -27,7 +29,14 @@ namespace Padoru
         public sealed class Phone
         {
             public string Id, Name;
+
+            /// <summary>Its serial number, or empty if it has none.</summary>
+            public string Serial;
+
+            public bool IsMidi;
         }
+
+        static readonly object gate = new object(); // Changing two phones at once could mix them up.
 
         /// <summary>Marks the devices that this app switched, and finds them.</summary>
         public static readonly Guid Interface = new Guid("6D1E3B52-7C0A-4E43-9B57-2B8A6C1F4D10");
@@ -36,7 +45,11 @@ namespace Padoru
         static readonly Guid Debugging = new Guid("F72FE0D4-CBCB-407D-8814-9ED673D0DD6B");
 
         const string OnCommand = "usb-on", OffCommand = "usb-off", LeaveCommand = "usb-leave", InterfaceValue = "DeviceInterfaceGUIDs";
-        const int AppearMs = 15000, SettleMs = 60000, OpenMs = 5000, LeaveMs = 3000, StepMs = 250;
+        const int AppearMs = 15000, SettleMs = 60000, OpenMs = 5000, LeaveMs = 1500, MaxTries = 9, StepMs = 250, DetailsMs = 30000;
+
+        static readonly Stopwatch clock = Stopwatch.StartNew();
+        static readonly ConcurrentDictionary<string, Device> details = new ConcurrentDictionary<string, Device>(); // By id, see All.
+        static readonly ConcurrentDictionary<string, string> serials = new ConcurrentDictionary<string, string>(); // By id. They never change.
 
         static readonly Guid UsbClass = new Guid("88BAE032-5A81-49F0-BC3D-A4FF138216D6");
         static readonly Guid MediaClass = new Guid("4D36E96C-E325-11CE-BFC1-08002BE10318"); // MIDI, among others.
@@ -47,23 +60,26 @@ namespace Padoru
         public static List<Phone> Phones()
         {
             return All(true).Where(d => CanSwitch(d.Class, d.Name, d.Id, d.CompatibleIds) && !IsOurs(d.Id))
-                .Select(d => new Phone { Id = d.Id, Name = IsMidi(d.Class, d.Name) ? "Android phone (in MIDI mode)" : d.Name }).ToList();
+                .Select(Describe).ToList();
+        }
+
+        static Phone Describe(Device d)
+        {
+            bool isMidi = IsMidi(d.Class, d.Name);
+            return new Phone { Id = d.Id, Serial = Serial(d.Id) ?? "", IsMidi = isMidi, Name = isMidi ? "Android phone (in MIDI mode)" : d.Name };
         }
 
         /// <summary>
-        /// Whether a phone shares its network now. Many then show nothing else, so they can't be switched to WinUSB: Windows
-        /// doesn't let go of a network card's driver without a restart.
+        /// Serial numbers of the phones that share their network now. Many then show nothing else, so they can't be switched to
+        /// WinUSB: Windows doesn't let go of a network card's driver without a restart.
         /// </summary>
-        public static bool IsTethering
+        public static HashSet<string> TetheringPhones()
         {
-            get
-            {
-                List<Device> networks = All(true).Where(d => d.Class == NetworkClass).ToList();
-                if (networks.Count == 0) return false;
-                var phones = new HashSet<string>(All(false).Where(d => d.Class == PortableClass || UsbPhones.IsAccessory(d.Id))
-                    .Select(d => Serial(d.Id)).Where(s => s != null));
-                return networks.Any(d => IsTetheringPhone(d.Class, d.Name, Serial(d.Id), phones));
-            }
+            List<Device> networks = All(true).Where(d => d.Class == NetworkClass).ToList();
+            if (networks.Count == 0) return new HashSet<string>();
+            var phones = new HashSet<string>(All(false).Where(d => d.Class == PortableClass || UsbPhones.IsAccessory(d.Id))
+                .Select(d => Serial(d.Id)).Where(s => s != null));
+            return new HashSet<string>(networks.Where(d => IsTetheringPhone(d.Class, d.Name, Serial(d.Id), phones)).Select(d => Serial(d.Id)));
         }
 
         /// <summary>Whether this is a phone in a mode that can be switched to WinUSB, whether it is already or not.</summary>
@@ -89,14 +105,12 @@ namespace Padoru
         }
 
         /// <summary>Connected phones that were switched before, but are now in another USB mode that wasn't.</summary>
-        /// <param name="withMidi">Whether to include phones in MIDI mode, which work as they are too.</param>
-        public static List<string> OtherModes(bool withMidi)
+        public static List<Phone> OtherModes()
         {
-            List<Device> found = All(true).Where(d => CanSwitch(d.Class, d.Name, d.Id, d.CompatibleIds) && !IsOurs(d.Id)
-                && (withMidi || !IsMidi(d.Class, d.Name))).ToList();
-            if (found.Count == 0) return new List<string>();
+            List<Phone> found = Phones();
+            if (found.Count == 0) return found;
             HashSet<string> known = Known();
-            return found.Where(d => known.Contains(Serial(d.Id))).Select(d => d.Id).ToList();
+            return found.Where(p => known.Contains(p.Serial)).ToList();
         }
 
         /// <summary>The serial numbers of the phones that the user switched, connected or not.</summary>
@@ -133,6 +147,24 @@ namespace Padoru
             return serial != null && All(false).Any(d => (d.Class == PortableClass || IsSwitched(d.Id)) && Serial(d.Id) == serial);
         }
 
+        /// <summary>The serial number of the phone with this path, or empty if it has none.</summary>
+        public static string SerialOf(string path)
+        {
+            return Serial(IdOf(path)) ?? "";
+        }
+
+        /// <summary>What Windows calls the phone with this serial number, or null.</summary>
+        public static string NameOf(string serial)
+        {
+            return All(false, true).Where(d => d.Class == PortableClass && d.Name != "" && Serial(d.Id) == serial).Select(d => d.Name).FirstOrDefault();
+        }
+
+        /// <summary>Whether the user switched the phone with this serial number, connected or not.</summary>
+        public static bool IsSetUp(string serial)
+        {
+            return Known().Contains(serial);
+        }
+
         /// <summary>Whether any phone is switched, connected or not.</summary>
         public static bool IsOn { get { return All(false).Any(d => IsSwitched(d.Id)); } }
 
@@ -149,16 +181,20 @@ namespace Padoru
         }
 
         /// <summary>
-        /// Makes way for MIDI and tethering: gets phones out of accessory mode, and gives their MIDI mode back to Windows.
-        /// Their other modes stay set up. Shows an admin prompt if needed, then waits.
+        /// Makes way for MIDI and tethering: gets these phones out of accessory mode, and gives their MIDI mode back to
+        /// Windows. Their other modes stay set up. Shows an admin prompt if needed, then waits.
         /// </summary>
-        public static Result Leave()
+        /// <param name="serials">Some of <see cref="MustLeave"/>.</param>
+        public static Result Leave(ICollection<string> serials)
         {
-            return RunAsAdmin(LeaveCommand);
+            return RunAsAdmin(new[] { LeaveCommand }.Concat(serials).ToArray());
         }
 
-        /// <summary>Whether <see cref="Leave"/> has something to do.</summary>
-        public static bool MustLeave { get { return SwitchedMidi().Count > 0 || All(true).Any(d => UsbPhones.IsAccessory(d.Id)); } }
+        /// <summary>The serial numbers of the phones that <see cref="Leave"/> has something to do for. Empty for one that has none.</summary>
+        public static List<string> MustLeave()
+        {
+            return SwitchedMidi().Concat(All(true).Select(d => d.Id).Where(UsbPhones.IsAccessory)).Select(id => Serial(id) ?? "").Distinct().ToList();
+        }
 
         static List<string> SwitchedMidi()
         {
@@ -174,9 +210,17 @@ namespace Padoru
         /// <summary>Does the work if this app was started for it. Returns null if it wasn't.</summary>
         public static Result? Handle(string[] arguments)
         {
-            if (arguments.Length == 2 && arguments[0] == OnCommand) return Switch(arguments[1]);
-            if (arguments.Length == 1 && arguments[0] == OffCommand) return Restore(All(false).Select(d => d.Id).Where(IsSwitched).ToList());
-            if (arguments.Length == 1 && arguments[0] == LeaveCommand) return Restore(SwitchedMidi());
+            if (arguments.Length == 0) return null;
+            lock (gate)
+            {
+                if (arguments.Length == 2 && arguments[0] == OnCommand) return Switch(arguments[1]);
+                if (arguments.Length == 1 && arguments[0] == OffCommand) return Restore(All(false).Select(d => d.Id).Where(IsSwitched).ToList(), null);
+                if (arguments.Length > 1 && arguments[0] == LeaveCommand)
+                {
+                    var serials = new HashSet<string>(arguments.Skip(1));
+                    return Restore(SwitchedMidi().Where(id => serials.Contains(Serial(id) ?? "")).ToList(), serials);
+                }
+            }
             return null;
         }
 
@@ -189,33 +233,88 @@ namespace Padoru
         }
 
         /// <summary>
-        /// Has the same effect as replugging a phone. Returns false if this app isn't administrator, or something else is
-        /// using the phone.
+        /// Has the same effect as replugging a phone, which also gets it out of accessory mode. Returns false if this app
+        /// isn't administrator.
         /// </summary>
         public static bool Restart(string path)
         {
-            return RestartDevice(IdOf(path));
+            return Replug(IdOf(path));
+        }
+
+        /// <summary>
+        /// Gives the phones in accessory mode back to Windows, so that their files can be opened. Only those that this app
+        /// switched. Does nothing if it isn't administrator, as then only replugging helps.
+        /// </summary>
+        /// <returns>Whether there was nothing left to do.</returns>
+        public static bool LetGo()
+        {
+            if (!Admin.IsAdmin) return true;
+            List<Device> phones = Taken();
+            foreach (Device phone in phones) Replug(phone.Id);
+            return phones.Count == 0;
+        }
+
+        /// <summary>Whether <see cref="LetGo"/> has something to do.</summary>
+        public static bool IsAnyTaken() { return Taken().Count > 0; }
+
+        static List<Device> Taken() { return All(true).Where(d => IsAccessoryData(d.Id, d.CompatibleIds) && IsOurs(d.Id)).ToList(); }
+
+        /// <summary>
+        /// Has Windows choose its own driver again the next time each phone is plugged in. Earlier versions didn't, so that
+        /// their files stayed out of reach even without this app.
+        /// </summary>
+        public static void HandBackLater()
+        {
+            if (!Admin.IsAdmin) return;
+            foreach (Device phone in All(false).Where(d => !UsbPhones.IsAccessory(d.Id) && IsOurs(d.Id)).ToList()) HandBackLater(phone.Id);
+        }
+
+        static void HandBackLater(string id)
+        {
+            IntPtr devices;
+            DeviceInfo device;
+            Open(id, out devices, out device);
+            try
+            {
+                int flags = Value(DeviceKey(id), "ConfigFlags") as int? ?? 0;
+                Check(SetupDiSetDeviceRegistryProperty(devices, ref device, FlagsProperty, BitConverter.GetBytes(flags | Reinstall), sizeof(int)));
+            }
+            finally
+            {
+                SetupDiDestroyDeviceInfoList(devices);
+            }
+        }
+
+        /// <summary>The serial numbers of everything on USB now, in any mode.</summary>
+        public static HashSet<string> Connected()
+        {
+            return new HashSet<string>(All(true).Select(d => Serial(d.Id)).Where(s => s != null));
+        }
+
+        /// <summary>
+        /// Turns the phone's USB port off and on, which works even while something else is using the phone. For 10 seconds
+        /// after it went into accessory mode, Android stays in that anyway.
+        /// </summary>
+        static bool Replug(string id)
+        {
+            uint device, parent;
+            if (CM_Locate_DevNode(out device, id, 0) != 0) return false; // Not connected.
+            var text = new StringBuilder(200);
+            Func<uint, string> idOf = d => CM_Get_Device_ID(d, text, text.Capacity, 0) == 0 ? text.ToString() : "";
+            // With debugging on, or in some modes, this is only a part of the phone.
+            if (id.Split('\\')[1].Split('&').Length > 2 && CM_Get_Parent(out device, device, 0) != 0) return false;
+            if (CM_Get_Parent(out parent, device, 0) != 0) return false;
+            var port = new[] { Value(DeviceKey(idOf(device)), "Address") as int? ?? 0, 0 };
+            int done;
+            using (var hub = Devices.Open(@"\\?\" + idOf(parent).Replace('\\', '#') + "#" + Hub.ToString("B"), Devices.Write, 0))
+                if (!hub.IsInvalid && DeviceIoControl(hub, CyclePort, port, 8, port, 8, out done, IntPtr.Zero) && port[1] == 0) return true;
+            Log.Write("USB: restarting the port failed (" + Marshal.GetLastWin32Error() + ", " + port[1] + ").");
+            return false;
         }
 
         static string IdOf(string path)
         {
             return @"USB\" + path.Split('#')[1] + "\\" + path.Split('#')[2];
-        }
-
-        static bool RestartDevice(string id)
-        {
-            uint device, parent;
-            if (CM_Locate_DevNode(out device, id, 0) != 0) return false; // Not connected.
-            // With debugging on, this is only a part of the phone.
-            var parentId = new StringBuilder(200);
-            if (CM_Get_Parent(out parent, device, 0) == 0 && CM_Get_Device_ID(parent, parentId, parentId.Capacity, 0) == 0
-                && UsbPhones.IsAccessory(parentId.ToString())) device = parent;
-            int vetoedBy;
-            int removed = CM_Query_And_Remove_SubTree(device, out vetoedBy, null, 0, NoQuestions);
-            int started = CM_Setup_DevNode(device, 0);
-            if (started == Gone) started = 0; // Some phones leave accessory mode at once, which is what this is for.
-            if (removed != 0 || started != 0) Log.Write("USB: restarting failed (" + removed + ", " + vetoedBy + ", " + started + ").");
-            return removed == 0 && started == 0;
         }
 
         static Result RunAsAdmin(params string[] arguments)
@@ -236,18 +335,19 @@ namespace Padoru
             bool isKnown = false;
             try
             {
-                isKnown = OtherModes(true).Contains(id);
+                isKnown = OtherModes().Any(p => p.Id == id);
                 // Runs as administrator, so don't take anyone's word for what to switch.
                 if (!isKnown && Phones().All(p => p.Id != id)) return result;
                 switched.Add(id);
                 CMP_WaitNoPendingInstallEvents(SettleMs); // Windows may still be giving it a driver.
                 UseWinUsb(id);
+                if (!UsbPhones.IsAccessory(id)) HandBackLater(id); // This only lasts until the phone switches or is unplugged.
                 if (!UsbPhones.IsAccessory(id))
                 {
                     SkipQuestion(id);
                     List<string> others = Accessories();
                     if (!Invite(id)) return result = Result.NotSupported;
-                    string accessory = WaitForAccessory(others);
+                    string accessory = WaitForAccessory(others, Serial(id));
                     if (accessory == null) return result;
                     if (!IsOurs(accessory))
                     {
@@ -265,7 +365,8 @@ namespace Padoru
             finally
             {
                 // The user chose a known phone before, so unplugging it at a bad moment mustn't undo that.
-                if (result != Result.Done && !isKnown) Restore(switched);
+                if (result != Result.Done && !isKnown) Restore(switched, new HashSet<string> { Serial(id) ?? "" });
+                else if (result != Result.Done) Replug(id);
             }
         }
 
@@ -313,12 +414,13 @@ namespace Padoru
         }
 
         /// <param name="others">Phones that were in accessory mode before, so they aren't the one that just switched.</param>
-        static string WaitForAccessory(List<string> others)
+        /// <param name="serial">Null if the phone has none.</param>
+        static string WaitForAccessory(List<string> others, string serial)
         {
             for (int waited = 0; waited < AppearMs; waited += StepMs)
             {
                 Thread.Sleep(StepMs);
-                string found = Accessories().Except(others).FirstOrDefault();
+                string found = Accessories().Except(others).FirstOrDefault(a => serial == null || Serial(a) == null || Serial(a) == serial);
                 if (found == null) continue;
                 // Windows may still be giving it a driver.
                 CMP_WaitNoPendingInstallEvents(SettleMs);
@@ -328,27 +430,34 @@ namespace Padoru
         }
 
         /// <summary>Puts Windows' own choice of driver back, and gets phones out of accessory mode.</summary>
-        static Result Restore(List<string> ids)
+        /// <param name="serials">Only these leave accessory mode. Null for all.</param>
+        static Result Restore(List<string> ids, ICollection<string> serials)
         {
             bool failed = false;
-            // Otherwise the phone would stay in accessory mode, without its files, until it's replugged.
-            if (All(true).Select(d => d.Id).Where(UsbPhones.IsAccessory).ToList().Count(RestartDevice) > 0)
-                for (int waited = 0; waited < LeaveMs && All(true).Any(d => UsbPhones.IsAccessory(d.Id)); waited += StepMs) Thread.Sleep(StepMs);
+            Func<string, bool> mustGo = id => UsbPhones.IsAccessory(id) && (serials == null || serials.Contains(Serial(id) ?? ""));
+            // Otherwise the phone would stay in accessory mode, without its files, until it's replugged. Some come back in it at first, see Replug.
+            for (int tries = 0; tries < MaxTries; tries++)
+            {
+                List<string> phones = All(true).Where(d => mustGo(d.Id) && IsAccessoryData(d.Id, d.CompatibleIds)).Select(d => d.Id).ToList();
+                if (phones.Count == 0) break;
+                foreach (string phone in phones) Replug(phone);
+                Thread.Sleep(LeaveMs);
+            }
             foreach (string id in ids)
             {
-                IntPtr devices;
-                DeviceInfo device;
+                bool isUsed = IsOurs(id);
                 try
                 {
-                    Open(id, out devices, out device);
+                    using (RegistryKey key = Registry.LocalMachine.OpenSubKey(ParametersKey(id), true))
+                        if (key != null) key.DeleteValue(InterfaceValue, false);
+                    HandBackLater(id);
                 }
-                catch (Win32Exception)
+                catch (Win32Exception e)
                 {
-                    continue; // Already gone.
+                    Log.Write("USB setup: " + e.Message);
+                    failed = true;
                 }
-                bool restart;
-                failed |= !DiUninstallDevice(IntPtr.Zero, devices, ref device, 0, out restart);
-                SetupDiDestroyDeviceInfoList(devices);
+                if (isUsed) Replug(id); // Does nothing if it isn't connected.
             }
             uint root;
             if (CM_Locate_DevNode(out root, null, 0) == 0) CM_Reenumerate_DevNode(root, 0);
@@ -400,6 +509,8 @@ namespace Padoru
             return !UsbPhones.IsAccessory(id) && IsMarked(Value(ParametersKey(id), InterfaceValue) as string[]);
         }
 
+        public static bool IsOursAt(string path) { return IsOurs(IdOf(path)); }
+
         static bool IsOurs(string id)
         {
             return IsOurs(Value(ParametersKey(id), InterfaceValue) as string[], Value(DeviceKey(id), "Service") as string);
@@ -425,6 +536,15 @@ namespace Padoru
 
         /// <summary>The phone's serial number, which is the same in every mode, or null if it has none.</summary>
         static string Serial(string id)
+        {
+            string serial;
+            if (serials.TryGetValue(id, out serial)) return serial;
+            serial = FindSerial(id);
+            if (serial != null) serials[id] = serial; // Otherwise Windows may still be adding the phone.
+            return serial;
+        }
+
+        static string FindSerial(string id)
         {
             string[] parts = id.Split('\\'); // USB, kind of device, then which one.
             string instance = parts[2];
@@ -464,9 +584,14 @@ namespace Padoru
             public string Id, Name;
             public string[] CompatibleIds, HardwareIds;
             public Guid Class;
+            public long ReadMs;
         }
 
-        static List<Device> All(bool onlyConnected)
+        /// <summary>
+        /// Everything on USB now, or ever. Which ones there are and their class is always asked. The rest is remembered for a moment, as
+        /// asking takes long, often for more than a hundred devices, and this is needed all the time.
+        /// </summary>
+        static List<Device> All(bool onlyConnected, bool isFresh = false)
         {
             var found = new List<Device>();
             IntPtr devices = SetupDiGetClassDevs(IntPtr.Zero, "USB", IntPtr.Zero, AllClasses | (onlyConnected ? Present : 0));
@@ -476,12 +601,18 @@ namespace Padoru
             {
                 var id = new StringBuilder(200);
                 if (!SetupDiGetDeviceInstanceId(devices, ref device, id, id.Capacity, IntPtr.Zero)) continue;
-                string name = Property(devices, ref device, NameProperty);
-                found.Add(new Device
+                Device known;
+                if (isFresh || !details.TryGetValue(id.ToString(), out known) || known.Class != device.Class || clock.ElapsedMilliseconds - known.ReadMs >= DetailsMs)
                 {
-                    Id = id.ToString(), Class = device.Class, Name = (name == "" ? Property(devices, ref device, KindProperty) : name).TrimEnd('\0'),
-                    CompatibleIds = List(devices, ref device, CompatibleProperty), HardwareIds = List(devices, ref device, HardwareProperty)
-                });
+                    string name = Property(devices, ref device, NameProperty);
+                    details[id.ToString()] = known = new Device
+                    {
+                        Id = id.ToString(), Class = device.Class, Name = (name == "" ? Property(devices, ref device, KindProperty) : name).TrimEnd('\0'),
+                        CompatibleIds = List(devices, ref device, CompatibleProperty), HardwareIds = List(devices, ref device, HardwareProperty),
+                        ReadMs = clock.ElapsedMilliseconds
+                    };
+                }
+                found.Add(known);
             }
             SetupDiDestroyDeviceInfoList(devices);
             return found;
@@ -511,8 +642,10 @@ namespace Padoru
         }
 
         const int Present = 2, AllClasses = 4;
-        const int KindProperty = 0, HardwareProperty = 1, CompatibleProperty = 2, ClassProperty = 8, NameProperty = 12;
-        const int NoQuestions = 1, Gone = 13;
+        const int KindProperty = 0, HardwareProperty = 1, CompatibleProperty = 2, ClassProperty = 8, FlagsProperty = 10, NameProperty = 12;
+        const int Reinstall = 0x20;
+        const uint CyclePort = 0x220444;
+        static readonly Guid Hub = new Guid("F18A0E88-C30C-11D0-8815-00A0C906BED8");
         const int OnlyThisFile = 0x10000, AllowExcluded = 0x800, ByClass = 1;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -559,6 +692,10 @@ namespace Padoru
         [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool SetupDiSetDeviceRegistryProperty(IntPtr devices, ref DeviceInfo device, int property, string value, int size);
         [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool SetupDiSetDeviceRegistryProperty(IntPtr devices, ref DeviceInfo device, int property, byte[] value, int size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool DeviceIoControl(SafeFileHandle file, uint code, int[] input, int inputSize, int[] output, int outputSize, out int done, IntPtr overlapped);
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool SetupDiGetDeviceInstallParams(IntPtr devices, ref DeviceInfo device, ref InstallOptions options);
         [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool SetupDiSetDeviceInstallParams(IntPtr devices, ref DeviceInfo device, ref InstallOptions options);
@@ -568,17 +705,12 @@ namespace Padoru
         static extern bool SetupDiEnumDriverInfo(IntPtr devices, ref DeviceInfo device, int type, int index, ref Driver driver);
         [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool DiInstallDevice(IntPtr window, IntPtr devices, ref DeviceInfo device, ref Driver driver, int flags, out bool restart);
-        [DllImport("newdev.dll", SetLastError = true)]
-        static extern bool DiUninstallDevice(IntPtr window, IntPtr devices, ref DeviceInfo device, int flags, out bool restart);
         [DllImport("cfgmgr32.dll")] static extern int CMP_WaitNoPendingInstallEvents(int timeoutMs);
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, EntryPoint = "CM_Locate_DevNodeW")]
         static extern int CM_Locate_DevNode(out uint device, string id, int flags);
         [DllImport("cfgmgr32.dll")] static extern int CM_Get_Parent(out uint parent, uint device, int flags);
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, EntryPoint = "CM_Get_Device_IDW")]
         static extern int CM_Get_Device_ID(uint device, StringBuilder id, int size, int flags);
-        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, EntryPoint = "CM_Query_And_Remove_SubTreeW")]
-        static extern int CM_Query_And_Remove_SubTree(uint device, out int vetoedBy, StringBuilder name, int size, int flags);
-        [DllImport("cfgmgr32.dll")] static extern int CM_Setup_DevNode(uint device, int flags);
         [DllImport("cfgmgr32.dll")] static extern int CM_Reenumerate_DevNode(uint device, int flags);
     }
 }

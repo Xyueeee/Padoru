@@ -1,0 +1,66 @@
+<!-- A controller, with a tall button for each trigger above it that fills up as it's pulled. Whatever has a Tag lights up with the button
+     of that name. Sizes and places are close to a real one's. The middle one gets the app's logo once there is one. -->
+<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" MaxHeight="280">
+  <Canvas x:Name="All" Width="860" Height="402" TextBlock.Foreground="{DynamicResource Text}" TextBlock.FontWeight="SemiBold" TextBlock.FontSize="16">
+  <!-- How far this stick is moved. -->
+  <Canvas x:Name="LeftAxis" Canvas.Left="0" Canvas.Top="139" Width="160" Height="160">
+    <TextBlock Width="160" TextAlignment="Center" Canvas.Top="-32" Text="Left stick"/>
+    <Ellipse Width="160" Height="160" Stroke="{DynamicResource Ring}" StrokeThickness="2"/>
+    <Line X1="80" Y1="1" X2="80" Y2="159" Stroke="{DynamicResource Level}"/><Line X1="1" Y1="80" X2="159" Y2="80" Stroke="{DynamicResource Level}"/>
+    <Ellipse x:Name="LeftDot" Canvas.Left="72" Canvas.Top="72" Width="16" Height="16" Fill="{DynamicResource Text}"/>
+    <TextBlock x:Name="LeftX" Width="80" TextAlignment="Center" Canvas.Top="170" FontWeight="Normal"/><TextBlock x:Name="LeftY" Width="80" TextAlignment="Center" Canvas.Left="80" Canvas.Top="170" FontWeight="Normal"/>
+  </Canvas>
+  <!-- How far this stick is moved. -->
+  <Canvas x:Name="RightAxis" Canvas.Left="700" Canvas.Top="139" Width="160" Height="160">
+    <TextBlock Width="160" TextAlignment="Center" Canvas.Top="-32" Text="Right stick"/>
+    <Ellipse Width="160" Height="160" Stroke="{DynamicResource Ring}" StrokeThickness="2"/>
+    <Line X1="80" Y1="1" X2="80" Y2="159" Stroke="{DynamicResource Level}"/><Line X1="1" Y1="80" X2="159" Y2="80" Stroke="{DynamicResource Level}"/>
+    <Ellipse x:Name="RightDot" Canvas.Left="72" Canvas.Top="72" Width="16" Height="16" Fill="{DynamicResource Text}"/>
+    <TextBlock x:Name="RightX" Width="80" TextAlignment="Center" Canvas.Top="170" FontWeight="Normal"/><TextBlock x:Name="RightY" Width="80" TextAlignment="Center" Canvas.Left="80" Canvas.Top="170" FontWeight="Normal"/>
+  </Canvas>
+  <Canvas x:Name="Body" Canvas.Left="190" Width="480" Height="402" TextBlock.Foreground="{DynamicResource Text}" TextBlock.FontWeight="SemiBold" TextBlock.FontSize="14">
+    <Canvas.Resources>
+      <Style TargetType="Ellipse"><Setter Property="Fill" Value="{DynamicResource Raised}"/><Setter Property="Stroke" Value="{DynamicResource Ring}"/><Setter Property="StrokeThickness" Value="2"/></Style>
+      <Style TargetType="Rectangle"><Setter Property="Fill" Value="{DynamicResource Raised}"/><Setter Property="Stroke" Value="{DynamicResource Ring}"/><Setter Property="StrokeThickness" Value="2"/></Style>
+      <Style TargetType="Path"><Setter Property="Fill" Value="{DynamicResource Raised}"/><Setter Property="Stroke" Value="{DynamicResource Ring}"/><Setter Property="StrokeThickness" Value="2"/><Setter Property="StrokeLineJoin" Value="Round"/></Style>
+      <Style TargetType="TextBlock"><Setter Property="Width" Value="80"/><Setter Property="TextAlignment" Value="Center"/><Setter Property="IsHitTestVisible" Value="False"/></Style>
+    </Canvas.Resources>
+    <Path Data="M 112,62 L 112,24 C 112,12 122,2 134,2 C 146,2 156,12 156,24 L 156,62 C 156,65 154,67 151,67 L 117,67 C 114,67 112,65 112,62 Z"/>
+    <Path x:Name="LeftPull" Data="M 112,62 L 112,24 C 112,12 122,2 134,2 C 146,2 156,12 156,24 L 156,62 C 156,65 154,67 151,67 L 117,67 C 114,67 112,65 112,62 Z" Fill="{DynamicResource Text}" Visibility="Collapsed"/>
+    <TextBlock Canvas.Left="38" Canvas.Top="13.1" Text="LT" FontSize="16"/>
+    <TextBlock x:Name="LeftPercent" Canvas.Left="38" Canvas.Top="36.1" FontSize="16"/>
+    <Rectangle Tag="LB" Canvas.Left="100" Canvas.Top="77" Width="68" Height="20" RadiusX="10" RadiusY="10"/>
+    <TextBlock Canvas.Left="94" Canvas.Top="78.8" Text="LB" Tag="LB" FontSize="12"/>
+    <Path Data="M 368,62 L 368,24 C 368,12 358,2 346,2 C 334,2 324,12 324,24 L 324,62 C 324,65 326,67 329,67 L 363,67 C 366,67 368,65 368,62 Z"/>
+    <Path x:Name="RightPull" Data="M 368,62 L 368,24 C 368,12 358,2 346,2 C 334,2 324,12 324,24 L 324,62 C 324,65 326,67 329,67 L 363,67 C 366,67 368,65 368,62 Z" Fill="{DynamicResource Text}" Visibility="Collapsed"/>
+    <TextBlock Canvas.Left="362" Canvas.Top="13.1" Text="RT" FontSize="16"/>
+    <TextBlock x:Name="RightPercent" Canvas.Left="362" Canvas.Top="36.1" FontSize="16"/>
+    <Rectangle Tag="RB" Canvas.Left="312" Canvas.Top="77" Width="68" Height="20" RadiusX="10" RadiusY="10"/>
+    <TextBlock Canvas.Left="306" Canvas.Top="78.8" Text="RB" Tag="RB" FontSize="12"/>
+    <Path Data="M 240,114 L 152,114 C 114,112 84,122 66,152 C 40,206 20,278 12,338 C 8,376 24,400 50,400 C 78,400 98,378 120,352 C 136,332 152,324 174,324 L 240,324 L 306,324 C 328,324 344,332 360,352 C 382,378 402,400 430,400 C 456,400 472,376 468,338 C 460,278 440,206 414,152 C 396,122 366,112 328,114 Z" Fill="{DynamicResource Hover}"/>
+    <Ellipse Canvas.Left="80" Canvas.Top="147" Width="80" Height="80"/>
+    <Ellipse x:Name="LeftStick" Tag="L3" Canvas.Left="94" Canvas.Top="161" Width="52" Height="52"/>
+    <Ellipse Canvas.Left="262" Canvas.Top="214" Width="80" Height="80"/>
+    <Ellipse x:Name="RightStick" Tag="R3" Canvas.Left="276" Canvas.Top="228" Width="52" Height="52"/>
+    <Ellipse Canvas.Left="138" Canvas.Top="214" Width="80" Height="80"/>
+    <Path Tag="D-pad up" Data="M 168,244 L 168,225 L 188,225 L 188,244 L 178,254 Z"/>
+    <Path Tag="D-pad down" Data="M 168,264 L 168,283 L 188,283 L 188,264 L 178,254 Z"/>
+    <Path Tag="D-pad left" Data="M 168,244 L 149,244 L 149,264 L 168,264 L 178,254 Z"/>
+    <Path Tag="D-pad right" Data="M 188,244 L 207,244 L 207,264 L 188,264 L 178,254 Z"/>
+    <Ellipse Tag="Y" Canvas.Left="343" Canvas.Top="138" Width="34" Height="34"/>
+    <TextBlock Canvas.Left="320" Canvas.Top="144.1" Text="Y" Tag="Y" FontSize="16"/>
+    <Ellipse Tag="X" Canvas.Left="311" Canvas.Top="170" Width="34" Height="34"/>
+    <TextBlock Canvas.Left="288" Canvas.Top="176.1" Text="X" Tag="X" FontSize="16"/>
+    <Ellipse Tag="B" Canvas.Left="375" Canvas.Top="170" Width="34" Height="34"/>
+    <TextBlock Canvas.Left="352" Canvas.Top="176.1" Text="B" Tag="B" FontSize="16"/>
+    <Ellipse Tag="A" Canvas.Left="343" Canvas.Top="202" Width="34" Height="34"/>
+    <TextBlock Canvas.Left="320" Canvas.Top="208.1" Text="A" Tag="A" FontSize="16"/>
+    <Ellipse Tag="Back" Canvas.Left="194" Canvas.Top="175" Width="24" Height="24"/>
+    <TextBlock Canvas.Left="166" Canvas.Top="181" Text="&#xE7C4;" Tag="Back" FontFamily="{DynamicResource Icons}" FontSize="12"/>
+    <Ellipse Tag="Start" Canvas.Left="262" Canvas.Top="175" Width="24" Height="24"/>
+    <TextBlock Canvas.Left="234" Canvas.Top="181" Text="&#xE700;" Tag="Start" FontFamily="{DynamicResource Icons}" FontSize="12"/>
+    <Ellipse Tag="Guide" Canvas.Left="220" Canvas.Top="123" Width="40" Height="40"/>
+    <TextBlock Canvas.Left="200" Canvas.Top="134" Text="&#xE735;" Tag="Guide" FontFamily="{DynamicResource Icons}" FontSize="18"/>
+  </Canvas>
+  </Canvas>
+</Viewbox>

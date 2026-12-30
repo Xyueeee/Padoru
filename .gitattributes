@@ -4,5 +4,6 @@ gradlew text eol=lf
 *.jar binary
 *.exe binary
 *.png binary
+*.ico binary
 # Shipped inside Padoru.exe exactly as published
 pc/driver/** -text

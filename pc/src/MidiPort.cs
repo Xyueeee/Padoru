@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -10,7 +11,21 @@ namespace Padoru
     sealed class MidiPort : IDisposable
     {
         const string PhoneName = "MIDI function"; // Android calls every phone this.
-        const int Buffers = 8, BufferSize = 256, CallEvent = 0x50000, Done = 1;
+        const int Buffers = 8, BufferSize = 256, CallEvent = 0x50000, Done = 1, AskPath = 0x80C, AskPathSize = 0x80D;
+
+        /// <summary>One direction of a MIDI device, as Windows lists it.</summary>
+        public sealed class End
+        {
+            public int Index;
+            public string Name, Path; // The path can be null.
+        }
+
+        public sealed class Phone
+        {
+            public string Id;
+            public string Path; // Null if Windows doesn't say.
+            public int Input, Output;
+        }
 
         static readonly int HeaderSize = Marshal.SizeOf(typeof(Header));
         static readonly int FlagsAt = (int)Marshal.OffsetOf(typeof(Header), "Flags"), SizeAt = (int)Marshal.OffsetOf(typeof(Header), "Size"),
@@ -25,14 +40,12 @@ namespace Padoru
         int next;
 
         /// <summary>Throws IOException if there's no phone, or something else is using it.</summary>
-        public MidiPort()
+        public MidiPort(Phone phone)
         {
-            int from = FindInput(), to = FindOutput();
-            if (from < 0 || to < 0) throw new IOException("There's no phone in MIDI mode.");
-            Check(midiInOpen(out input, from, arrived.SafeWaitHandle.DangerousGetHandle(), IntPtr.Zero, CallEvent));
+            Check(midiInOpen(out input, phone.Input, arrived.SafeWaitHandle.DangerousGetHandle(), IntPtr.Zero, CallEvent));
             try
             {
-                Check(midiOutOpen(out output, to, IntPtr.Zero, IntPtr.Zero, 0));
+                Check(midiOutOpen(out output, phone.Output, IntPtr.Zero, IntPtr.Zero, 0));
                 for (int i = 0; i < Buffers; i++)
                 {
                     filling[i] = NewHeader();
@@ -43,6 +56,8 @@ namespace Padoru
                 Check(midiOutPrepareHeader(output, sending, HeaderSize));
                 Marshal.WriteInt32(sending, FlagsAt, Marshal.ReadInt32(sending, FlagsAt) | Done);
                 Check(midiInStart(input));
+                // Windows numbers them anew whenever one comes or goes, so this may have opened another one.
+                if (!Phones().Any(p => p.Id == phone.Id && p.Input == phone.Input && p.Output == phone.Output)) throw new IOException("The phones changed meanwhile.");
             }
             catch (IOException)
             {
@@ -50,8 +65,6 @@ namespace Padoru
                 throw;
             }
         }
-
-        public static bool IsThere { get { return FindInput() >= 0 && FindOutput() >= 0; } }
 
         /// <summary>Returns the next message, or null if none came in time. Throws IOException once the phone is gone.</summary>
         public byte[] Read(int timeoutMs)
@@ -126,24 +139,72 @@ namespace Padoru
             if (error != 0) throw new IOException("The phone's MIDI connection failed (" + error + ").");
         }
 
-        static int FindInput()
+        /// <summary>
+        /// Puts the two directions of each phone together, as Windows lists them separately and in any order. A phone that
+        /// Windows says nothing else about only counts if it's the only one, or two could get mixed up.
+        /// </summary>
+        public static List<Phone> Match(IEnumerable<End> inputs, IEnumerable<End> outputs)
         {
+            List<End> from = inputs.Where(e => e.Name.Contains(PhoneName)).ToList(), to = outputs.Where(e => e.Name.Contains(PhoneName)).ToList();
+            var phones = new List<Phone>();
+            foreach (IGrouping<string, End> input in from.GroupBy(e => DeviceOf(e.Path)))
+            {
+                List<End> theirs = to.Where(e => DeviceOf(e.Path) == input.Key).ToList();
+                if (theirs.Count == 0 || input.Key == "" && (theirs.Count > 1 || input.Count() > 1)) continue;
+                phones.Add(new Phone
+                {
+                    Id = Wired.MidiPrefix + (input.Key == "" ? "phone" : input.Key.Replace(' ', '_')),
+                    Path = input.Key == "" ? null : input.First().Path,
+                    Input = input.First().Index,
+                    Output = theirs[0].Index
+                });
+            }
+            return phones;
+        }
+
+        /// <summary>The part of a path that says which device it is, or nothing if it isn't known.</summary>
+        static string DeviceOf(string path)
+        {
+            return path == null ? "" : path.Split(new[] { "#{" }, StringSplitOptions.None)[0].ToLowerInvariant();
+        }
+
+        /// <summary>The phones that are in MIDI mode now.</summary>
+        public static List<Phone> Phones()
+        {
+            var inputs = new List<End>();
             for (int i = midiInGetNumDevs() - 1; i >= 0; i--)
             {
                 InputInfo info;
-                if (midiInGetDevCaps((IntPtr)i, out info, Marshal.SizeOf(typeof(InputInfo))) == 0 && info.Name.Contains(PhoneName)) return i;
+                if (midiInGetDevCaps((IntPtr)i, out info, Marshal.SizeOf(typeof(InputInfo))) == 0 && info.Name.Contains(PhoneName))
+                    inputs.Add(new End { Index = i, Name = info.Name, Path = PathOf(i, midiInMessage) });
             }
-            return -1;
-        }
-
-        static int FindOutput()
-        {
-            for (int i = midiOutGetNumDevs() - 1; i >= 0; i--)
+            var outputs = new List<End>();
+            for (int i = inputs.Count == 0 ? -1 : midiOutGetNumDevs() - 1; i >= 0; i--)
             {
                 OutputInfo info;
-                if (midiOutGetDevCaps((IntPtr)i, out info, Marshal.SizeOf(typeof(OutputInfo))) == 0 && info.Name.Contains(PhoneName)) return i;
+                if (midiOutGetDevCaps((IntPtr)i, out info, Marshal.SizeOf(typeof(OutputInfo))) == 0 && info.Name.Contains(PhoneName))
+                    outputs.Add(new End { Index = i, Name = info.Name, Path = PathOf(i, midiOutMessage) });
             }
-            return -1;
+            return Match(inputs, outputs);
+        }
+
+        /// <summary>Which of Windows' devices this is, or null if it doesn't say.</summary>
+        static string PathOf(int index, Func<IntPtr, int, IntPtr, IntPtr, int> ask)
+        {
+            IntPtr answer = Marshal.AllocHGlobal(sizeof(int)), path = IntPtr.Zero;
+            try
+            {
+                if (ask((IntPtr)index, AskPathSize, answer, IntPtr.Zero) != 0) return null;
+                int size = Marshal.ReadInt32(answer);
+                if (size <= sizeof(char)) return null;
+                path = Marshal.AllocHGlobal(size);
+                return ask((IntPtr)index, AskPath, path, (IntPtr)size) != 0 ? null : Marshal.PtrToStringUni(path, size / sizeof(char)).TrimEnd('\0');
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(answer);
+                Marshal.FreeHGlobal(path);
+            }
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -181,6 +242,8 @@ namespace Padoru
         [DllImport("winmm.dll")] static extern int midiOutGetNumDevs();
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int midiInGetDevCaps(IntPtr index, out InputInfo info, int size);
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int midiOutGetDevCaps(IntPtr index, out OutputInfo info, int size);
+        [DllImport("winmm.dll")] static extern int midiInMessage(IntPtr port, int message, IntPtr first, IntPtr second);
+        [DllImport("winmm.dll")] static extern int midiOutMessage(IntPtr port, int message, IntPtr first, IntPtr second);
         [DllImport("winmm.dll")] static extern int midiInOpen(out IntPtr port, int index, IntPtr call, IntPtr context, int flags);
         [DllImport("winmm.dll")] static extern int midiOutOpen(out IntPtr port, int index, IntPtr call, IntPtr context, int flags);
         [DllImport("winmm.dll")] static extern int midiInPrepareHeader(IntPtr port, IntPtr header, int size);

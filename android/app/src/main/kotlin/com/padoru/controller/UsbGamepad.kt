@@ -55,8 +55,11 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
     /** Called on the main thread once the PC let go of the cable, and the user has to choose what it's for next. */
     var onNext: ((CableProtocol.Next) -> Unit)? = null
 
-    /** Called on the main thread if the PC uses another phone now, while this one was sending input. */
-    var onReplaced: (() -> Unit)? = null
+    /** Called on the main thread when the PC is about to let go of the cable, for another way to use it. */
+    var onLeaving: (() -> Unit)? = null
+
+    /** Called on the main thread if the PC has no place for this phone, while it was sending input. Says whether all are taken. */
+    var onReplaced: ((ModeSync.Leave) -> Unit)? = null
 
     private val appContext = context.applicationContext
     private val usb = appContext.getSystemService(UsbManager::class.java)
@@ -109,12 +112,17 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
     /** Whether the phone is in accessory mode now. Some phones keep listing the accessory after leaving it. */
     private var isAccessory = false
     private var accessoryMs = 0L
+    private var changedMs: Long? = null
+
+    /** Whether accessory mode just started or ended. Only for the main thread. */
+    val isNew get() = changedMs.let { it != null && now() - it < NEW_MS }
 
     private val changed = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == USB_STATE) {
                 val wasAccessory = isAccessory
                 isAccessory = intent.getBooleanExtra("accessory", false)
+                if (isAccessory != wasAccessory) changedMs = now()
                 if (!wasAccessory) accessoryMs = now()
                 if (!isAccessory) {
                     isAsked = false
@@ -291,8 +299,10 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
         if (CableProtocol.isLeaving(message, size)) report(null)
         CableProtocol.pc(message, size)?.let { heard(it.pcId, it.name) }
         CableProtocol.mode(message, size)?.let {
-            if (it.isReplaced) {
-                if (isInUse) main.post { onReplaced?.invoke() }
+            val leave = it.leave
+            if (leave != null) {
+                if (it.isRemoved && modes.wantsBack) sayMode()
+                else if (isInUse) main.post { onReplaced?.invoke(leave) }
                 return@let
             }
             if (name == null || id != inCharge) return@let
@@ -301,6 +311,7 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
         }
         CableProtocol.next(message, size)?.let { wanted ->
             main.post {
+                if (wanted != CableProtocol.Next.FILES) onLeaving?.invoke()
                 next = wanted
                 nextMs = now()
                 waitForNext()
@@ -389,6 +400,7 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
         const val LOOK_MS = 500L
         const val ASK_MS = 1_500L
         const val HELLO_MS = 2_000L
+        const val NEW_MS = 3_000L
         const val SETTLE_MS = 2_000L
         const val NEXT_MS = 60_000L
 

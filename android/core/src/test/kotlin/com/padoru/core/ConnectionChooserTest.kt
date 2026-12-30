@@ -8,9 +8,61 @@ import org.junit.Test
 
 class ConnectionChooserTest {
     private val chooser = ConnectionChooser()
+    private var moves = ModeSync.Moves(up = true, down = true)
 
     private fun check(expected: Connection, wifi: Wifi, bluetooth: Bluetooth, nowMs: Long, isWired: Boolean = false, isIdle: Boolean = true) =
-        assertEquals(expected, chooser.choose(Mode.AUTOMATIC, isWired, wifi, bluetooth, isIdle, nowMs))
+        assertEquals(expected, chooser.choose(Mode.AUTOMATIC, isWired, wifi, bluetooth, isIdle, nowMs, moves))
+
+    @Test fun `without switching up, a working connection stays`() {
+        moves = ModeSync.Moves(up = false, down = true)
+        check(Connection.WIFI, Wifi.SEARCHING, Bluetooth.READY, 0)
+        check(Connection.BLUETOOTH, Wifi.SEARCHING, Bluetooth.READY, 2_000)
+        for (wifi in listOf(Wifi.CONNECTED, Wifi.TETHERED)) check(Connection.BLUETOOTH, wifi, Bluetooth.CONNECTED, 60_000, isWired = true)
+        check(Connection.WIFI, Wifi.PAIRING, Bluetooth.CONNECTED, 61_000) // The user has to see the code.
+        check(Connection.WIFI, Wifi.CONNECTED, Bluetooth.READY, 62_000, isWired = true)
+        check(Connection.WIRED, Wifi.SEARCHING, Bluetooth.READY, 63_000, isWired = true) // That one was lost.
+    }
+
+    @Test fun `without switching up, choosing automatic keeps what works`() {
+        moves = ModeSync.Moves(up = false, down = true)
+        for (used in Connection.entries) {
+            chooser.reset(used)
+            check(used, Wifi.CONNECTED, Bluetooth.CONNECTED, 0, isWired = true)
+            check(used, Wifi.CONNECTED, Bluetooth.CONNECTED, 60_000, isWired = true)
+        }
+        moves = ModeSync.Moves(up = true, down = true)
+        chooser.reset(Connection.BLUETOOTH)
+        check(Connection.WIFI, Wifi.CONNECTED, Bluetooth.CONNECTED, 0) // It takes the best one at once.
+    }
+
+    @Test fun `without switching down, a lost connection is waited for`() {
+        moves = ModeSync.Moves(up = true, down = false)
+        check(Connection.WIFI, Wifi.SEARCHING, Bluetooth.READY, 0)
+        check(Connection.BLUETOOTH, Wifi.SEARCHING, Bluetooth.READY, 2_000) // Nothing worked yet, so anything is fine.
+        check(Connection.BLUETOOTH, Wifi.SEARCHING, Bluetooth.CONNECTED, 3_000)
+        check(Connection.WIFI, Wifi.TETHERED, Bluetooth.CONNECTED, 4_000)
+        check(Connection.WIFI, Wifi.CONNECTED, Bluetooth.READY, 5_000)
+        assertEquals("Wi-Fi without the cable is a step down too", true, chooser.isWaiting)
+        check(Connection.WIFI, Wifi.TETHERED, Bluetooth.READY, 6_000)
+        assertEquals(false, chooser.isWaiting)
+        check(Connection.WIRED, Wifi.TETHERED, Bluetooth.READY, 7_000, isWired = true)
+        check(Connection.WIRED, Wifi.CONNECTED, Bluetooth.READY, 60_000)
+        assertEquals(true, chooser.isWaiting)
+        check(Connection.WIFI, Wifi.TETHERED, Bluetooth.READY, 61_000) // As good.
+
+        moves = ModeSync.Moves(up = true, down = true)
+        check(Connection.BLUETOOTH, Wifi.SEARCHING, Bluetooth.READY, 90_000)
+        assertEquals("allowing it again ends the wait", false, chooser.isWaiting)
+    }
+
+    @Test fun `without switching down, choosing it again starts over`() {
+        moves = ModeSync.Moves(up = true, down = false)
+        check(Connection.WIFI, Wifi.CONNECTED, Bluetooth.READY, 0)
+        check(Connection.WIFI, Wifi.SEARCHING, Bluetooth.READY, 60_000)
+        chooser.reset()
+        check(Connection.WIFI, Wifi.SEARCHING, Bluetooth.READY, 70_000)
+        check(Connection.BLUETOOTH, Wifi.SEARCHING, Bluetooth.READY, 72_000)
+    }
 
     @Test fun `the cable always goes first`() {
         check(Connection.WIRED, Wifi.CONNECTED, Bluetooth.CONNECTED, 0, isWired = true)
@@ -90,6 +142,18 @@ class ConnectionChooserTest {
     @Test fun `pairing over Wi-Fi isn't cut off`() {
         check(Connection.WIFI, Wifi.PAIRING, Bluetooth.READY, 0)
         check(Connection.WIFI, Wifi.PAIRING, Bluetooth.READY, 60_000)
+    }
+
+    @Test fun `pairing over Wi-Fi shows its code, also on the cable`() {
+        for (up in listOf(true, false)) {
+            chooser.reset()
+            moves = ModeSync.Moves(up, down = true)
+            check(Connection.WIRED, Wifi.SEARCHING, Bluetooth.READY, 0, isWired = true)
+            check(Connection.WIFI, Wifi.PAIRING, Bluetooth.READY, 1_000, isWired = true)
+            check(Connection.WIFI, Wifi.PAIRING, Bluetooth.READY, 60_000, isWired = true, isIdle = false)
+            check(Connection.WIRED, Wifi.CONNECTED, Bluetooth.READY, 61_000, isWired = true, isIdle = false) // It never stopped working.
+            check(Connection.WIRED, Wifi.CONNECTED, Bluetooth.READY, 62_000, isWired = true, isIdle = false)
+        }
     }
 
     @Test fun `picking Wi-Fi gives it another chance`() {

@@ -17,13 +17,16 @@ class BluetoothPause {
      *
      * @param isConnected Whether a PC is using the gamepad. If none is, the user may be pairing, and those prompts are
      * in front of the app as well, so it never pauses then.
+     * @param isCableNew Whether the cable just changed, as Android then shows a window of its own for a moment.
      * @return whether [isPaused] changed.
      */
-    fun update(isInFront: Boolean, isConnected: Boolean, nowMs: Long): Boolean {
+    fun update(isInFront: Boolean, isConnected: Boolean, nowMs: Long, isCableNew: Boolean = false): Boolean {
         val was = isPaused
         if (isInFront) {
             hiddenSinceMs = null
             isPaused = false
+        } else if (isCableNew && !isPaused) {
+            hiddenSinceMs = null
         } else {
             val since = hiddenSinceMs ?: nowMs.also { hiddenSinceMs = it }
             if (isConnected && nowMs - since >= DELAY_MS) isPaused = true

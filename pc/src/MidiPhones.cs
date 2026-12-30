@@ -1,107 +1,141 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 
 namespace Padoru
 {
     /// <summary>
-    /// A phone on a USB cable in MIDI mode, if the user picked that, or it's automatic. Says the same as
-    /// <see cref="UsbPhones"/>, packed by <see cref="MidiFraming"/>.
+    /// Phones on a USB cable in MIDI mode, each on its own thread. They say the same as <see cref="UsbPhones"/>, packed by
+    /// <see cref="MidiFraming"/>. Whether their input counts is up to their mode.
     /// </summary>
     sealed class MidiPhones : IDisposable
     {
         const int LookMs = 500, TimeoutMs = 100, BeaconMs = 300, SilentMs = 500, StuckMs = 2000;
-        const string Id = Wired.MidiPrefix + "phone";
 
+        readonly DeviceBook book;
+        readonly Func<string, bool> isHeld;
         readonly Action<string, byte[]> onReport;
         readonly byte[] beacon;
-        readonly Thread thread;
-        volatile bool closing, paused;
+        readonly Thread finder;
+        readonly Dictionary<string, Thread> threads = new Dictionary<string, Thread>(); // By phone. Only used by the finder.
+        volatile bool closing;
 
         /// <param name="onReport">Called with a phone's id and its report, or null once it goes quiet.</param>
-        public MidiPhones(string pcId, Action<string, byte[]> onReport)
+        /// <param name="isHeld">Whether something else needs a phone's MIDI now, by its serial number, which is empty if it has none.</param>
+        public MidiPhones(string pcId, DeviceBook book, Action<string, byte[]> onReport, Func<string, bool> isHeld)
         {
+            this.book = book;
+            this.isHeld = isHeld;
             this.onReport = onReport;
             beacon = WifiMessage.Beacon(pcId, Environment.MachineName);
-            thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
-            thread.Start();
+            finder = new Thread(Find) { IsBackground = true };
+            finder.Start();
         }
 
         public void Dispose()
         {
             closing = true;
-            thread.Join();
+            finder.Join();
         }
 
-        /// <summary>Lets go of the phone while true, so that <see cref="UsbSetup"/> can use it.</summary>
-        public bool IsPaused { set { paused = value; } }
-
-        bool IsStopping
-        {
-            get { return closing || paused || Wired.Current != WiredType.Midi && ModeSync.Current.Mode != ConnectionMode.Automatic; }
-        }
-
-        void Run()
+        void Find()
         {
             while (!closing)
             {
-                if (!IsStopping && MidiPort.IsThere)
+                foreach (string done in threads.Where(t => !t.Value.IsAlive).Select(t => t.Key).ToList()) threads.Remove(done);
+                try
                 {
-                    try
+                    foreach (MidiPort.Phone found in MidiPort.Phones())
                     {
-                        using (var phone = new MidiPort())
-                        {
-                            Log.Write("MIDI: opened a phone. Waiting for Padoru to open on it.");
-                            Listen(phone);
-                        }
+                        MidiPort.Phone phone = found;
+                        if (threads.ContainsKey(phone.Id)) continue;
+                        string serial = phone.Path == null ? "" : UsbSetup.SerialOf(phone.Path);
+                        if (isHeld(serial)) continue;
+                        threads[phone.Id] = new Thread(() => Serve(phone, serial)) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
+                        threads[phone.Id].Start();
                     }
-                    catch (Exception e) // Unplugged, or in use. If it's still there, this tries again.
-                    {
-                        Log.Write("MIDI: " + e.Message);
-                    }
+                }
+                catch (Exception e) // Windows' device list can change at any time. The next look may work.
+                {
+                    Log.Write("MIDI: " + e.Message);
                 }
                 Thread.Sleep(LookMs);
             }
+            foreach (Thread thread in threads.Values) thread.Join();
         }
 
-        void Listen(MidiPort phone)
+        void Serve(MidiPort.Phone phone, string serial)
+        {
+            try
+            {
+                Device leaving;
+                book.Reopened(phone.Id);
+                book.Recognise(phone.Id, serial);
+                using (var port = new MidiPort(phone))
+                {
+                    Log.Write("MIDI: opened the phone. Waiting for Padoru to open on it.", book.WhoIs(phone.Id, serial));
+                    leaving = Listen(port, phone.Id, serial);
+                }
+                // It was told to leave MIDI for tethering, so don't open it again unless the user changes their mind.
+                while (!closing && leaving != null && leaving.Modes.Mode == ConnectionMode.Tethering && IsThere(phone.Id)) Thread.Sleep(LookMs);
+            }
+            catch (Exception e) // Unplugged, or in use. If it's still there, the finder tries again.
+            {
+                Log.Write("MIDI: " + e.Message, book.WhoIs(phone.Id, serial));
+            }
+        }
+
+        static bool IsThere(string id)
+        {
+            return MidiPort.Phones().Any(p => p.Id == id);
+        }
+
+        /// <summary>Returns the phone if it was told to leave for tethering, or null if this has to stop.</summary>
+        Device Listen(MidiPort port, string id, string serial)
         {
             Stopwatch sinceBeacon = null, sinceTaken = Stopwatch.StartNew(), sinceReport = Stopwatch.StartNew();
             bool isSilent = true;
             try
             {
-                while (!IsStopping)
+                while (!closing && !isHeld(serial))
                 {
                     if (sinceBeacon == null || sinceBeacon.ElapsedMilliseconds >= BeaconMs)
                     {
-                        if (!MidiPort.IsThere) throw new IOException("The phone left MIDI mode.");
-                        if (phone.Write(beacon) && phone.Write(ModeSync.Current.CableMessage(Id))) sinceTaken.Restart();
+                        if (!IsThere(id)) throw new IOException("The phone left MIDI mode.");
+                        if (port.Write(beacon) && port.Write(book.CableMessage(id))) sinceTaken.Restart();
                         else if (sinceTaken.ElapsedMilliseconds >= StuckMs) throw new IOException("The phone doesn't take anything.");
                         sinceBeacon = Stopwatch.StartNew();
                     }
-                    byte[] report = phone.Read(TimeoutMs);
-                    if (report != null) ModeSync.Current.HearCable(Id, report);
+                    byte[] report = port.Read(TimeoutMs);
+                    if (report != null) book.HearCable(id, report, serial);
                     if (report != null && report.Length == UsbPhones.ReportSize)
                     {
                         sinceReport.Restart();
                         isSilent = false;
-                        onReport(Id, report);
+                        onReport(id, report);
                     }
                     else if (!isSilent && sinceReport.ElapsedMilliseconds >= SilentMs)
                     {
                         isSilent = true;
-                        onReport(Id, null);
+                        onReport(id, null);
                     }
+                    Device device = book.Find(id);
+                    byte[] goodbye = device == null || device.Modes.Mode != ConnectionMode.Tethering ? null : device.Next;
+                    if (goodbye == null) continue;
+                    // The phone only shows what to do once this is quiet.
+                    device.Next = null;
+                    port.Write(goodbye);
+                    Thread.Sleep(TimeoutMs); // Closing would cut it off.
+                    return device;
                 }
-                byte[] goodbye = Wired.Goodbye;
-                if (closing || goodbye == null) return;
-                phone.Write(goodbye);
-                Thread.Sleep(TimeoutMs); // Closing would cut it off.
+                return null;
             }
             finally
             {
-                if (!isSilent) onReport(Id, null);
+                if (!isSilent) onReport(id, null);
             }
         }
     }

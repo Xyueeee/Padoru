@@ -13,16 +13,18 @@ namespace Padoru
     /// Windows has its own virtual Xbox controller (xboxgipsynthetic.dll) that needs no driver, but it's undocumented,
     /// needs administrator rights, and randomly crashed or hung in testing.
     /// </summary>
-    sealed class VirtualXbox : IDisposable
+    sealed class VirtualXbox : IPad
     {
         // From ViGEmBus's BusShared.h.
         static readonly Guid Bus = new Guid("96E42B22-F5E9-42F8-B043-ED0F932F014F");
         const uint PlugIn = 0x2AA004, Unplug = 0x2AA008, CheckVersion = 0x2AA00C, WaitReady = 0x2AA010, Submit = 0x2AA808;
         const int CommonVersion = 1, Xbox360 = 0, MicrosoftXbox360Id = 0x028E045E;
-        const int NoMoreItems = 259, RetryMs = 100;
+        const int NoMoreItems = 259, RetryMs = 100, PlaceMs = 1000;
 
         readonly SafeFileHandle bus;
         readonly int serial;
+
+        public int? Place { get; private set; }
 
         /// <summary>
         /// Waits until Windows is ready for it, or isClosing. Never gives up on one to make another, because while Windows is
@@ -46,11 +48,13 @@ namespace Padoru
                 bus.Dispose();
                 throw;
             }
+            Controllers.SetOurs(serial, true);
             while (!isClosing() && !(Call(WaitReady, serial) && Centre()))
             {
                 Log.Write("Waiting for Windows to start the virtual Xbox controller.");
                 Thread.Sleep(RetryMs);
             }
+            for (int waited = 0; !isClosing() && !((Place = Controllers.PlaceOf(serial)) > 0) && waited < PlaceMs; waited += RetryMs) Thread.Sleep(RetryMs);
         }
 
         /// <summary>
@@ -89,6 +93,7 @@ namespace Padoru
         public void Dispose()
         {
             Call(Unplug, serial);
+            Controllers.SetOurs(serial, false);
             bus.Dispose();
         }
 
@@ -115,10 +120,5 @@ namespace Padoru
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool DeviceIoControl(SafeFileHandle device, uint code, byte[] input, int inputSize, byte[] output,
             int outputSize, out int returned, IntPtr overlapped);
-    }
-
-    sealed class DriverMissingException : Exception
-    {
-        public DriverMissingException() : base("The ViGEmBus driver isn't installed on this PC.") { }
     }
 }

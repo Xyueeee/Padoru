@@ -18,7 +18,7 @@ namespace Padoru
     sealed class WifiLink : IDisposable
     {
         const int PhonePort = 47800;
-        const int BeaconMs = 300, WelcomeMs = 150, SilentMs = 500, ForgetMs = 3000, TickMs = 100;
+        const int BeaconMs = 300, WelcomeMs = 150, SilentMs = 500, ForgetMs = 3000, TickMs = 100, NetworksMs = 2000;
         const int IgnoreUnreachable = unchecked((int)0x9800000C); // SIO_UDP_CONNRESET
 
         sealed class Phone
@@ -32,8 +32,8 @@ namespace Padoru
         readonly string pcId;
         readonly WifiHost host;
         readonly Action<string, byte[]> onReport;
-        readonly Action<Exception> onError;
-        readonly Socket socket;
+        readonly Func<string, byte[]> stateFor;
+        Socket socket; // Only used by the thread.
         readonly Thread thread;
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly Dictionary<string, Phone> phones = new Dictionary<string, Phone>();
@@ -41,18 +41,20 @@ namespace Padoru
         readonly Dictionary<EndPoint, bool> tethered = new Dictionary<EndPoint, bool>(); // Asking Windows for every packet is slow.
         volatile bool isCableThere;
         NetworkInterface[] networks = new NetworkInterface[0];
+        volatile NetworkInterface[] found; // The newest ones, from another thread.
+        volatile bool isChanged = true;
+        int isLooking;
+        long lookedMs;
 
         /// <param name="onReport">Called with a phone's id and its report, or null once it goes quiet.</param>
-        public WifiLink(string pcId, WifiHost host, Action<string, byte[]> onReport, Action<Exception> onError)
+        /// <param name="stateFor">What to tell the phone on this connection about its mode.</param>
+        public WifiLink(string pcId, WifiHost host, Action<string, byte[]> onReport, Func<string, byte[]> stateFor)
         {
+            this.stateFor = stateFor;
             this.pcId = pcId;
             this.host = host;
             this.onReport = onReport;
-            this.onError = onError;
-            socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { EnableBroadcast = true, ReceiveTimeout = TickMs };
-            // Otherwise a phone that just closed the app makes the next receive fail.
-            socket.IOControl(IgnoreUnreachable, new byte[4], null);
-            socket.Bind(new IPEndPoint(IPAddress.Any, 0));
+            NetworkChange.NetworkAddressChanged += OnChange;
             thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
             thread.Start();
         }
@@ -63,15 +65,28 @@ namespace Padoru
         public void Dispose()
         {
             closing = true;
+            NetworkChange.NetworkAddressChanged -= OnChange;
             thread.Join();
-            socket.Dispose();
         }
 
+        void OnChange(object sender, EventArgs e) { isChanged = true; }
+
+        /// <summary>Phones on other connections don't notice if this fails. Those on this one come back by themselves.</summary>
         void Run()
         {
+            Persistent.Run(Serve, () => closing, (e, ms) => Log.Write("Wi-Fi stopped working, and tries again in " + ms / 1000 + " s: " + e.Message),
+                () => clock.ElapsedMilliseconds, Thread.Sleep);
+        }
+
+        void Serve()
+        {
+            using (socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { EnableBroadcast = true, ReceiveTimeout = TickMs })
             try
             {
-                long lastBeacon = -BeaconMs, lastTick = 0;
+                // Otherwise a phone that just closed the app makes the next receive fail.
+                socket.IOControl(IgnoreUnreachable, new byte[4], null);
+                socket.Bind(new IPEndPoint(IPAddress.Any, 0));
+                long lastBeacon = clock.ElapsedMilliseconds - BeaconMs, lastTick = 0;
                 var buffer = new byte[256];
                 while (!closing)
                 {
@@ -89,6 +104,7 @@ namespace Padoru
                     {
                         lastTick = now;
                         CheckPhones(now);
+                        host.Expire();
                     }
                     EndPoint from = new IPEndPoint(IPAddress.Any, 0);
                     int size;
@@ -105,9 +121,11 @@ namespace Padoru
                     Receive(buffer.Take(size).ToArray(), from);
                 }
             }
-            catch (Exception e)
+            finally
             {
-                onError(e);
+                List<string> talking = phones.Values.Where(p => !p.Silent).Select(p => p.Id).ToList();
+                phones.Clear();
+                foreach (string id in talking) onReport(id, null);
             }
         }
 
@@ -170,7 +188,7 @@ namespace Padoru
                     byte[] welcome = host.Welcome(pair.Key);
                     if (welcome == null) continue;
                     Send(welcome, phone.Address);
-                    byte[] mode = host.Mode(pair.Key, ModeSync.Current.StateFor(phone.Id));
+                    byte[] mode = host.Mode(pair.Key, stateFor(phone.Id));
                     if (mode != null) Send(mode, phone.Address);
                 }
             }
@@ -179,13 +197,17 @@ namespace Padoru
         /// <summary>Broadcasts on every network, as Windows would otherwise pick just one, such as a VPN.</summary>
         void Announce()
         {
+            LookForNetworks();
+            if (found == null) return; // Only at the start.
+            if (networks != found)
+            {
+                networks = found;
+                tethered.Clear();
+            }
             byte[] beacon = WifiMessage.Beacon(pcId, Environment.MachineName);
-            networks = NetworkInterface.GetAllNetworkInterfaces();
-            tethered.Clear();
             bool isThere = networks.Any(n => n.OperationalStatus == OperationalStatus.Up && Tethering.IsAdapter(n.Description));
             if (isThere != isCableThere) Log.Write(!isThere ? "Tethering: the phone's network is gone."
-                : ModeSync.Allows(ModeSync.Current.Mode, Wired.TetherPrefix) ? "Tethering: a phone shares its network. Waiting for Padoru on it."
-                : "Tethering: a phone shares its network, but USB Tethering isn't the chosen connection, so this doesn't use it.");
+                : "Tethering: a phone shares its network. Waiting for Padoru on it, if its connection is Automatic or USB Tethering.");
             isCableThere = isThere;
             foreach (NetworkInterface network in networks)
             {
@@ -198,6 +220,23 @@ namespace Padoru
                     Send(beacon, new IPEndPoint(new IPAddress(broadcast), PhonePort));
                 }
             }
+        }
+
+        /// <summary>Asking Windows takes long enough for games to notice, so it's done on another thread, and only now and then.</summary>
+        void LookForNetworks()
+        {
+            if (!isChanged && clock.ElapsedMilliseconds - lookedMs < NetworksMs || Interlocked.Exchange(ref isLooking, 1) == 1) return;
+            isChanged = false;
+            lookedMs = clock.ElapsedMilliseconds;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    found = NetworkInterface.GetAllNetworkInterfaces();
+                }
+                catch (NetworkInformationException) { } // A network went away meanwhile. The next look may work.
+                isLooking = 0;
+            });
         }
 
         void Send(byte[] packet, EndPoint to)

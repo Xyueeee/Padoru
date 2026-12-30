@@ -19,7 +19,7 @@ namespace Padoru
             }
         }
 
-        /// <summary>Starts this app again as administrator. Returns null if the user turned down the prompt.</summary>
+        /// <summary>Starts this app again as administrator. Returns null if the user turned down the prompt, or Windows doesn't allow it.</summary>
         public static Process Start(string arguments)
         {
             try
@@ -28,8 +28,8 @@ namespace Padoru
             }
             catch (Win32Exception e)
             {
-                if (e.NativeErrorCode == UserSaidNo) return null;
-                throw;
+                if (e.NativeErrorCode != UserSaidNo) Log.Write("Couldn't get administrator rights: " + e.Message);
+                return null;
             }
         }
     }

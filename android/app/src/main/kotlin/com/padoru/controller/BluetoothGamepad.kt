@@ -29,13 +29,13 @@ import com.padoru.core.ReportPacer
  * The caller must hold BLUETOOTH_CONNECT (Android 12+) before calling [start].
  */
 @SuppressLint("MissingPermission")
-class BluetoothGamepad(context: Context, private val modes: ModeSync) : GamepadTransport {
+class BluetoothGamepad(context: Context, private val modes: ModeSync, private val phoneId: String) : GamepadTransport {
 
     /** Set and called on the main thread. */
     var onStatus: ((Status) -> Unit)? = null
 
-    /** Called on the main thread if the PC uses another phone now. */
-    var onReplaced: (() -> Unit)? = null
+    /** Called on the main thread if the PC has no place for this phone, and whether that's because all are taken. */
+    var onReplaced: ((ModeSync.Leave) -> Unit)? = null
 
     sealed interface Status {
         data object BluetoothOff : Status
@@ -113,7 +113,8 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync) : GamepadT
                     val new = Session()
                     session = new
                     report(Status.Starting)
-                    if (!adapter.getProfileProxy(appContext, new, BluetoothProfile.HID_DEVICE)) {
+                    if (adapter.getProfileProxy(appContext, new, BluetoothProfile.HID_DEVICE)) new.waitForService()
+                    else {
                         session = null
                         report(Status.Unsupported)
                     }
@@ -293,13 +294,21 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync) : GamepadT
             proxy?.registerApp(SDP, null, null, { worker.post(it) }, this)
         }
 
-        private fun restartTimeout() {
+        private fun restartTimeout(ms: Long = REGISTER_TIMEOUT_MS) {
             worker.removeCallbacks(onTimeout)
-            worker.postDelayed(onTimeout, REGISTER_TIMEOUT_MS)
+            worker.postDelayed(onTimeout, ms)
         }
 
+        /** On phones whose maker left this out, Android says yes but then never answers. */
+        fun waitForService() = restartTimeout(SERVICE_TIMEOUT_MS)
+
         private fun timedOut() {
-            if (isCurrent && phase == Phase.REGISTERING && !retried) {
+            if (phase == Phase.BINDING) {
+                phase = Phase.DONE
+                if (!isCurrent) return
+                session = null
+                report(Status.Unsupported)
+            } else if (isCurrent && phase == Phase.REGISTERING && !retried) {
                 retried = true
                 reset()
             } else {
@@ -431,13 +440,27 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync) : GamepadT
 
         private fun onOutput(device: BluetoothDevice, id: Byte, data: ByteArray) {
             if (!isCurrent || device != host || id.toInt() != HidGamepad.PC_APP_REPORT_ID || data.isEmpty()) return
-            if (data.last() == ModeSync.BLUETOOTH_REPLACED) {
-                main.post { onReplaced?.invoke() }
-                return
+            when (val said = data.last()) {
+                ModeSync.BLUETOOTH_REPLACED, ModeSync.BLUETOOTH_FULL, ModeSync.BLUETOOTH_REMOVED -> {
+                    val leave = when (said) {
+                        ModeSync.BLUETOOTH_REMOVED -> ModeSync.Leave.REMOVED
+                        ModeSync.BLUETOOTH_FULL -> ModeSync.Leave.FULL
+                        else -> ModeSync.Leave.REPLACED
+                    }
+                    main.post { onReplaced?.invoke(leave) }
+                    return
+                }
+                ModeSync.BLUETOOTH_WHO -> { // If this gets lost, the PC asks again.
+                    hid?.sendReport(device, HidGamepad.PC_APP_REPORT_ID, HidGamepad.identity(phoneId, modes.kind))
+                    return
+                }
             }
             val told = ModeSync.decode(data.last())
+            val moves = ModeSync.movesOf(data.last())
+            if (moves != null) modes.wantsBack = false
+            moves?.let(modes::hear)
             if (told != null) modes.hear(told)
-            else claimedMs = if (data.last().toInt() == 1) SystemClock.uptimeMillis() else null
+            else claimedMs = if (moves != null || data.last().toInt() == 1) SystemClock.uptimeMillis() else null
             // As a plain controller, nothing else goes there, but the PC app has to know that it should stay away.
             if (modes.mode == Mode.PLAIN) hid?.sendReport(device, HidGamepad.PC_APP_REPORT_ID, encode(HidGamepad.PC_APP_REPORT_ID, GamepadState()))
             flush()
@@ -456,6 +479,7 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync) : GamepadT
         /** The PC app repeats itself every second. */
         const val CLAIM_MS = 3_000L
         const val REGISTER_TIMEOUT_MS = 20_000L
+        const val SERVICE_TIMEOUT_MS = 5_000L
         const val RECONNECT_MS = 3_000L
         const val MAX_RECONNECT_MS = 20_000L
         const val LAST_HOST = "last_host"

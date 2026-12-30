@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Padoru
 {
@@ -67,6 +68,45 @@ namespace Padoru
             if (BitConverter.ToInt32(xbox, 4) != 0) names.Add("Left stick");
             if (BitConverter.ToInt32(xbox, 8) != 0) names.Add("Right stick");
             return string.Join(", ", names);
+        }
+
+        /// <summary>All buttons, as <see cref="MaskOf"/> takes them.</summary>
+        public static IEnumerable<string> Names { get { return ButtonNames.Concat(HatNames); } }
+
+        public static bool IsPressed(byte[] xbox, string name) { return (ButtonsOf(xbox) & MaskOf(name)) != 0; }
+
+        public static int ButtonsOf(byte[] xbox) { return BitConverter.ToUInt16(xbox, 0); }
+
+        /// <summary>Whether anything is pressed or moved. Worn sticks never rest quite in the middle.</summary>
+        public static bool IsUsed(byte[] xbox)
+        {
+            const int stick = 8000, trigger = 30;
+            return ButtonsOf(xbox) != 0 || xbox[2] > trigger || xbox[3] > trigger || new[] { 4, 6, 8, 10 }.Any(at => Math.Abs((int)BitConverter.ToInt16(xbox, at)) > stick);
+        }
+
+        public static int MaskOf(string name)
+        {
+            int button = Array.IndexOf(ButtonNames, name);
+            return button >= 0 ? Buttons[button] : 1 << Array.IndexOf(HatNames, name);
+        }
+
+        /// <summary>
+        /// How far something is pressed, from 0 to 1. Buttons only know both ends. Sticks go from -1 to 1, by the names LX, LY, RX
+        /// and RY.
+        /// </summary>
+        public static double Level(byte[] xbox, string name)
+        {
+            int trigger = Array.IndexOf(new[] { "LT", "RT" }, name), axis = Array.IndexOf(new[] { "LX", "LY", "RX", "RY" }, name);
+            return trigger >= 0 ? xbox[2 + trigger] / 255.0 : axis >= 0 ? BitConverter.ToInt16(xbox, 4 + 2 * axis) / 32767.0 : IsPressed(xbox, name) ? 1 : 0;
+        }
+
+        /// <summary>In percent.</summary>
+        public static int Trigger(byte[] xbox, bool isRight) { return (int)Math.Round(xbox[isRight ? 3 : 2] / 2.55); }
+
+        /// <summary>To the right and up, each from -100 to 100.</summary>
+        public static int[] Stick(byte[] xbox, bool isRight)
+        {
+            return new[] { 0, 2 }.Select(i => (int)Math.Round(BitConverter.ToInt16(xbox, (isRight ? 8 : 4) + i) / 327.67)).ToArray();
         }
 
         static int Axis(byte[] report, int offset)

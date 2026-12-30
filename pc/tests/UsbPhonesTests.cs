@@ -32,13 +32,11 @@ namespace Padoru
             check("a second phone in MIDI mode", true, UsbSetup.IsMidi(media, "2- MIDI function"));
             check("a MIDI mode, also with another driver", true, UsbSetup.IsMidiMode(new[] { @"USB\COMPAT_VID_18d1&Class_01", @"USB\Class_01&SubClass_01&Prot_00" }));
             check("file transfer isn't", false, UsbSetup.IsMidiMode(data));
-            check("automatic uses WinUSB whichever type was picked last", true, UsbPhones.IsUsed(ConnectionMode.Automatic, WiredType.Midi));
-            check("picking MIDI doesn't", false, UsbPhones.IsUsed(ConnectionMode.Midi, WiredType.Midi));
-            check("a wireless phone on the cable is still heard", true, UsbPhones.IsUsed(ConnectionMode.Bluetooth, WiredType.Tethering));
             check("automatic takes a phone on the cable", true, UsbPhones.MayInvite(ConnectionMode.Automatic, false));
             check("unless that ends tethering", false, UsbPhones.MayInvite(ConnectionMode.Automatic, true));
             check("which the user can still choose", true, UsbPhones.MayInvite(ConnectionMode.WinUsb, true));
             check("but not while it's wireless", false, UsbPhones.MayInvite(ConnectionMode.WiFi, false));
+            check("nor for MIDI or tethering", "False False", UsbPhones.MayInvite(ConnectionMode.Midi, false) + " " + UsbPhones.MayInvite(ConnectionMode.Tethering, false));
             var known = new[] { "ABC" };
             check("a known phone that only shows its debugging", true, UsbSetup.IsOnlyDebugging("ABC", known, new[] { "ABC", "XYZ" }));
             check("not one that shows more", false, UsbSetup.IsOnlyDebugging("ABC", known, new[] { "ABC", "ABC" }));

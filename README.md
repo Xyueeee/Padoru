@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-white.svg">
+    <img src="docs/logo-black.svg" alt="Padoru logo" width="240">
+  </picture>
+</p>
+
 # Padoru
 
 An Android app that acts as a gamepad for a PC over Bluetooth, with an optional Windows app that adds USB, Wi-Fi and
@@ -10,9 +17,11 @@ Xbox controller support.
 - Two sticks, D-pad, ABXY, bumpers, triggers, stick clicks, Back, Start and Guide
 - Pairs as a standard Bluetooth gamepad, without a PC app
 - Xbox mode, where the PC app presents the phone as an Xbox 360 controller
+- Up to 4 players, each with their own phone or a real controller, in the order you choose
 - Wired connection through the PC app, without USB debugging
 - Wi-Fi connection through the PC app
 - Switches to the best connection by itself, or stays on the one you choose
+- Dark and light theme in both apps
 
 ## Requirements
 
@@ -46,10 +55,13 @@ the Xbox controller can each have their own tab on the page.
 Run `Padoru.exe` on the PC with the phone connected, then start the game. It doesn't need installing, but it uses the
 [ViGEmBus](https://github.com/nefarius/ViGEmBus) driver and offers to install the bundled copy if it's missing.
 
-It asks for administrator rights at startup. Only setting up WinUSB needs them, so everything else works after a **No**.
+It asks for administrator rights at startup. Only WinUSB needs them, so everything else works after a **No**.
 
-To check that input arrives, press something on the phone: `Padoru.exe` shows what's pressed. Its **Log** tab shows what
-happened since it started.
+**Add a phone** shows each way to connect step by step. The other pages are in the menu at the top left:
+
+- **Controllers** shows who's which player and what's pressed. Drag phones, or use the arrows, to change their order.
+- **Settings** has the theme (the same as Windows, dark or light) and can add a **Log** to the menu, which shows what happened since the start.
+- **Help** has answers to common problems, and a search.
 
 ### Wi-Fi
 
@@ -63,8 +75,9 @@ Guest and public networks often stop devices from reaching each other. The phone
 After pairing, input is signed, so other devices on the network can't send any. It isn't encrypted. The PC keeps its
 list of allowed phones in `%APPDATA%\Padoru`.
 
-To unpair, click **Unpair** next to the phone in `Padoru.exe`, or tap the status text on the phone and choose **Unpair a
-PC**. Bluetooth pairings are removed in the settings of Windows and Android.
+To unpair, click the phone in `Padoru.exe` and choose **Remove this phone**, or tap the status text on the phone and choose **Unpair a
+PC**. A phone removed on the PC stays away on every connection, until you tap **This phone was removed on the PC** on it or add it
+again. Bluetooth pairings are removed in the settings of Windows and Android.
 
 ### Wired
 
@@ -72,26 +85,33 @@ Run `Padoru.exe`, plug in the phone and open Padoru on it. There are three ways 
 
 | Type | What to do |
 |---|---|
-| WinUSB (recommended) | In `Padoru.exe`, click **Set up a phone for WinUSB** once per phone. It can take a minute. |
-| MIDI | Choose **MIDI** in the phone's USB settings each time you plug it in. |
+| WinUSB (recommended) | In `Padoru.exe`, choose **Add a phone**, then **Cable (WinUSB)**, once per phone. It can take a minute. |
+| MIDI | Choose **MIDI** in the phone's USB settings each time you plug it in. Some phones ignore it after using WinUSB, without an error. Unplug the cable, plug it back in, and choose **File transfer** first, then **MIDI**. |
 | USB Tethering | Turn on **USB Tethering** on the phone each time, and pair as with Wi-Fi. The PC may use the phone's mobile data. |
 
-WinUSB replaces the driver that Windows uses for the phone, so its files don't show up in File Explorer. To get them
-back, click **Turn off WinUSB, to open phones' files again** in `Padoru.exe`.
+While a phone plays through WinUSB, File Explorer can't show its files. It can again when you close `Padoru.exe`, choose
+**Wi-Fi** or **Bluetooth** for that phone, or keep Padoru closed on the phone for 30 seconds. The phone
+then uses its own default USB mode, so you may have to choose **File transfer** in its USB notification. To stop using WinUSB, click
+**Turn off WinUSB** in the first step of that same guide.
+
+Plugging in a phone doesn't open Padoru on it, unless you turn that on for the phone under **Devices**, or it can only use the
+cable. Once you open Padoru, it connects over Wi-Fi or Bluetooth and then moves to the cable.
 
 ### Choosing a connection
 
-Tap the status text on the phone, or use the lists in `Padoru.exe`. Changing it on one side changes it on the other.
+Tap the status text on the phone, or pick the phone on the **Controllers** page of `Padoru.exe` and turn off **Switch automatically**. Changing it on one side changes it on the other.
 
 **Automatic** uses the best connection that's already set up: the cable, then Wi-Fi, then Bluetooth. If one is lost, it
-moves to the next. It only moves up to a better one after 10 seconds without input, so it doesn't interrupt a game.
+moves to the next. It only moves up to a better one after 10 seconds without input, so it doesn't interrupt a game. The
+old connection stays in use until the new one works.
 
 Without `Padoru.exe`, only Bluetooth works. **Bluetooth (plain controller)** makes `Padoru.exe` leave the phone alone.
 
 ## Known limitations
 
 - Android only lets the app on screen act as a gamepad, so switching apps disconnects it until you return.
-- The PC app uses one phone at a time: the one that connected last. The other one shows that, and a tap takes it back.
+- Windows lets games see 4 controllers, external ones included. It decides which players those are, so only phones can
+  trade places.
 - In Bluetooth mode, opening quick settings or notifications disconnects the controller until you return.
 - Triggers are either fully pressed or released.
 - There's no rumble.
@@ -112,6 +132,7 @@ Phone app ──Bluetooth HID──> Windows ──> games that accept any gamep
 | [`android/core`](android/core) | Controller logic in plain Kotlin: layout, touch handling, choosing the connection, and the message formats |
 | [`android/app`](android/app) | The Android app: controller screen, Bluetooth, Wi-Fi and USB |
 | [`pc`](pc) | `Padoru.exe`, the Windows app for Xbox mode, Wi-Fi and USB |
+| [`docs`](docs) | The logo and the screenshot |
 
 The phone's report format is defined in
 [`HidGamepad.kt`](android/core/src/main/kotlin/com/padoru/core/HidGamepad.kt) and read by

@@ -3,7 +3,6 @@ package com.padoru.controller
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Build
@@ -29,11 +28,18 @@ class PadView(context: Context, private val onChange: (GamepadState) -> Unit) : 
     private var insetLeft = 0
     private var insetRight = 0
 
+    private val key = context.getColor(R.color.padoru_red)
+    private val label = context.getColor(R.color.pad_label)
+    private val line = context.getColor(R.color.pad_line)
+    private val panel = context.getColor(R.color.pad_panel)
+    private val pressedKey = context.getColor(R.color.pad_pressed)
+    private val pressedLabel = context.getColor(R.color.pad_pressed_label)
+
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 2 * resources.displayMetrics.density
-        color = SNOW
+        color = line
     }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
@@ -47,9 +53,14 @@ class PadView(context: Context, private val onChange: (GamepadState) -> Unit) : 
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        insetLeft = insets.displayCutout?.safeInsetLeft ?: 0
-        insetRight = insets.displayCutout?.safeInsetRight ?: 0
-        rebuildLayout()
+        val left = insets.displayCutout?.safeInsetLeft ?: 0
+        val right = insets.displayCutout?.safeInsetRight ?: 0
+        // Also called when Android's bars show up mid-game. A new layout lets go of everything.
+        if (left != insetLeft || right != insetRight) {
+            insetLeft = left
+            insetRight = right
+            rebuildLayout()
+        }
         return super.onApplyWindowInsets(insets)
     }
 
@@ -101,7 +112,7 @@ class PadView(context: Context, private val onChange: (GamepadState) -> Unit) : 
     override fun onDraw(canvas: Canvas) {
         for (control in layout.controls) {
             when (val action = control.action) {
-                is Action.Press -> drawButton(canvas, control, label(action.button), action.button in state.buttons)
+                is Action.Press -> drawButton(canvas, control, nameOf(action.button), action.button in state.buttons)
                 is Action.Trigger -> {
                     val value = if (action.left) state.leftTrigger else state.rightTrigger
                     drawButton(canvas, control, if (action.left) "LT" else "RT", value > 0)
@@ -114,8 +125,8 @@ class PadView(context: Context, private val onChange: (GamepadState) -> Unit) : 
         }
     }
 
-    private fun drawButton(canvas: Canvas, c: Control, label: String, pressed: Boolean) {
-        fill.color = if (pressed) SNOW else RED
+    private fun drawButton(canvas: Canvas, c: Control, name: String, pressed: Boolean) {
+        fill.color = if (pressed) pressedKey else key
         if (c.round) {
             canvas.drawCircle(c.cx, c.cy, c.halfWidth, fill)
             canvas.drawCircle(c.cx, c.cy, c.halfWidth, outline)
@@ -127,27 +138,27 @@ class PadView(context: Context, private val onChange: (GamepadState) -> Unit) : 
             canvas.drawRoundRect(l, t, r, b, c.halfHeight, c.halfHeight, fill)
             canvas.drawRoundRect(l, t, r, b, c.halfHeight, c.halfHeight, outline)
         }
-        text.color = if (pressed) RED else SNOW
+        text.color = if (pressed) pressedLabel else label
         text.textSize = c.halfHeight * 0.9f
-        canvas.drawText(label, c.cx, c.cy - (text.ascent() + text.descent()) / 2, text)
+        canvas.drawText(name, c.cx, c.cy - (text.ascent() + text.descent()) / 2, text)
     }
 
     private fun drawStick(canvas: Canvas, c: Control, x: Float, y: Float) {
-        fill.color = PANEL
+        fill.color = panel
         canvas.drawCircle(c.cx, c.cy, c.halfWidth, fill)
         canvas.drawCircle(c.cx, c.cy, c.halfWidth, outline)
         val travel = c.halfWidth * 0.5f
-        fill.color = RED
+        fill.color = key
         canvas.drawCircle(c.cx + x * travel, c.cy + y * travel, c.halfWidth * 0.5f, fill)
         canvas.drawCircle(c.cx + x * travel, c.cy + y * travel, c.halfWidth * 0.5f, outline)
     }
 
     private fun drawDpad(canvas: Canvas, c: Control) {
-        fill.color = PANEL
+        fill.color = panel
         canvas.drawCircle(c.cx, c.cy, c.halfWidth, fill)
         canvas.drawCircle(c.cx, c.cy, c.halfWidth, outline)
         for ((x, y, directions) in DPAD_ARMS) {
-            fill.color = if (state.dpad in directions) SNOW else RED
+            fill.color = if (state.dpad in directions) pressedKey else key
             val armX = c.cx + x * c.halfWidth * 0.58f
             val armY = c.cy + y * c.halfWidth * 0.58f
             val half = c.halfWidth * 0.24f
@@ -155,7 +166,7 @@ class PadView(context: Context, private val onChange: (GamepadState) -> Unit) : 
         }
     }
 
-    private fun label(button: Button) = when (button) {
+    private fun nameOf(button: Button) = when (button) {
         Button.LS -> "L3"
         Button.RS -> "R3"
         Button.BACK -> "⧉"
@@ -165,9 +176,6 @@ class PadView(context: Context, private val onChange: (GamepadState) -> Unit) : 
     }
 
     private companion object {
-        val RED = Color.rgb(0xC8, 0x10, 0x2E)
-        val SNOW = Color.rgb(0xFF, 0xF6, 0xF0)
-        val PANEL = Color.rgb(0x33, 0x1A, 0x1F)
         val DPAD_ARMS = listOf(
             Triple(0f, -1f, setOf(Dpad.UP_LEFT, Dpad.UP, Dpad.UP_RIGHT)),
             Triple(1f, 0f, setOf(Dpad.UP_RIGHT, Dpad.RIGHT, Dpad.DOWN_RIGHT)),

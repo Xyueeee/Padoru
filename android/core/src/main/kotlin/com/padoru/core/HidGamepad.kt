@@ -15,7 +15,7 @@ object HidGamepad {
 
     /**
      * Carries the same report as [REPORT_ID], but only for Padoru.exe. In the other direction, the app sends one byte:
-     * 1, repeatedly, to ask for input here, 0 when it closes, or a new mode. See [ModeSync].
+     * 1, repeatedly, to ask for input here, 0 when it closes, a new mode or a question. See [ModeSync].
      */
     const val PC_APP_REPORT_ID = 2
 
@@ -83,10 +83,25 @@ object HidGamepad {
         )
     }
 
-    /** For [PC_APP_REPORT_ID]. Also says the mode, in the bits that no button uses, which older versions of the app ignore. */
+    /**
+     * For [PC_APP_REPORT_ID]. Also says the mode, in the bits that no button uses, which older versions of the app ignore. The
+     * last one says that this phone can answer [ModeSync.BLUETOOTH_WHO], as older ones must not be asked.
+     */
     fun encodeForPcApp(state: GamepadState, mode: Mode, isNew: Boolean): ByteArray = encode(state).also {
-        it[1] = (it[1].toInt() or ((mode.ordinal + 1) shl 3) or (if (isNew) 0x40 else 0)).toByte()
+        it[1] = (it[1].toInt() or ((mode.ordinal + 1) shl 3) or (if (isNew) 0x40 else 0) or KNOWS_ITSELF).toByte()
     }
+
+    /**
+     * The answer to [ModeSync.BLUETOOTH_WHO], also for [PC_APP_REPORT_ID]. It has no mode, which tells it from input.
+     * @param phoneId The one that the other connections use, in hex.
+     * @param kind See [ModeSync.kind].
+     */
+    fun identity(phoneId: String, kind: Byte): ByteArray {
+        val id = phoneId.chunked(2).map { it.toInt(16) }
+        return bytes(0, KNOWS_ITSELF, *id.toIntArray(), id.fold(0x5a) { sum, byte -> sum xor byte }, kind.toInt(), 0)
+    }
+
+    private const val KNOWS_ITSELF = 0x80
 
     private fun axis(value: Float) = (value.coerceIn(-1f, 1f) * 32767).roundToInt()
     private fun trigger(value: Float) = (value.coerceIn(0f, 1f) * 255).roundToInt()

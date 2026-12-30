@@ -19,14 +19,6 @@ namespace Padoru
 
         public static void Run(Action<string, object, object> check)
         {
-            string file = System.IO.Path.GetTempFileName();
-            var saved = new Pairings(file);
-            foreach (string phone in new[] { "0000000000000001 Galaxy", "0000000000000002 OPPO", "0000000000000003 Galaxy" })
-                saved.Names[phone.Substring(0, 16)] = phone.Substring(17);
-            check("a phone that may be paired twice", "0000000000000001", string.Join(",", saved.SameName("0000000000000003")));
-            check("a phone that isn't", "", string.Join(",", saved.SameName("0000000000000002")));
-            System.IO.File.Delete(file);
-
             check("wifi beacon", "5061640101111213141516171842c3bc726f", Hex.Text(WifiMessage.Beacon(PcId, "B\u00fcro")));
             check("wifi PC key", "50616401031112131415161718d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf350185e895372df6221ea3a137557e473fddb6755f05bd507c3c533fce9c91285", Hex.Text(WifiMessage.PcKey(PcId, From('2', PcPublic).Public)));
             check("wifi welcome", "506164010411121314151617182122232425262728af31d05088ce68b5", Hex.Text(WifiMessage.Welcome(PcId, Session, PairingKey.Commitment(Hex.Parse(PhonePublic)), Key)));
@@ -74,6 +66,7 @@ namespace Padoru
             check("wifi reveal", PhonePublic, Hex.Text(WifiMessage.Read(Hex.Parse("506164010601020304050607080217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794")).PublicKey));
 
             NewPhone(check);
+            SeveralPhones(check);
             KnownPhone(check);
             Modes(check);
             Unpairing(check);
@@ -83,9 +76,11 @@ namespace Padoru
         {
             var keys = new Dictionary<string, byte[]> { { PhoneId, Key } };
             var heard = new List<string>();
-            var host = new WifiHost(PcId, keys, delegate { }, () => 0) { OnMode = (id, state) => heard.Add(Hex.Text(state)) };
+            long now = 100000;
+            var host = new WifiHost(PcId, keys, delegate { }, () => now) { OnMode = (id, state) => heard.Add(Hex.Text(state)) };
             byte[] session = SessionIn(Send(host, Hex.Parse(Join))[0]), state1 = { 4, 1, 0 };
             check("wifi no mode before it's connected", true, host.Mode(PhoneId, state1) == null);
+            check("wifi nobody is there yet", 0, host.Present().Count);
             Send(host, WifiMessage.Mode(PhoneId, session, 1, state1, new byte[32]));
             check("wifi mode needs the right key", 0, heard.Count);
             byte[] genuine = WifiMessage.Mode(PhoneId, session, 1, state1, Key);
@@ -93,6 +88,9 @@ namespace Padoru
             Send(host, genuine);
             check("wifi mode can't be played back", "040100", string.Join(",", heard));
             check("wifi mode alone connects", true, host.Welcome(PhoneId) != null);
+            check("wifi so it's there, without input", PhoneId, string.Join(",", host.Present()));
+            now += WifiHost.HereMs;
+            check("wifi until it goes quiet", 0, host.Present().Count);
             check("wifi mode to the phone is numbered", false, host.Mode(PhoneId, state1).SequenceEqual(host.Mode(PhoneId, state1)));
         }
 
@@ -123,10 +121,11 @@ namespace Padoru
                 Send(host, reveal);
                 Send(host, reveal);
                 check("wifi asks once", 1, asked.Count);
-                now += 60000;
+                now += 3000;
                 byte[] stranger = WifiMessage.Join("0909090909090909", false, PairingKey.Commitment(other.Public), "Stranger");
-                check("wifi asks about one phone at a time", 0, Send(host, stranger).Count);
+                check("wifi another phone can ask meanwhile", 1, Send(host, stranger).Count);
 
+                now += 3000;
                 check("wifi phone can start over", 1, Send(host, otherJoin).Count);
                 check("wifi drops the old question", PhoneId, string.Join(",", startedOver));
                 host.Answer(PhoneId, codes[0], true);
@@ -138,9 +137,10 @@ namespace Padoru
 
                 host.Answer(PhoneId, codes[1], false);
                 now += 4000;
-                check("wifi waits after a no", 0, Send(host, stranger).Count);
+                byte[] newcomer = WifiMessage.Join("0808080808080808", false, PairingKey.Commitment(other.Public), "Newcomer");
+                check("wifi waits after a no", 0, Send(host, newcomer).Count);
                 now += 60000;
-                check("wifi then lets others ask", 1, Send(host, stranger).Count);
+                check("wifi then lets others ask", 1, Send(host, newcomer).Count);
                 check("wifi refused phone gets nothing", 0, Send(host, otherJoin).Count);
                 check("wifi refused phone isn't saved", 0, keys.Count);
                 host.Answer(PhoneId, codes[1], true);
@@ -159,6 +159,81 @@ namespace Padoru
                 check("wifi its input is accepted", true, Report(host, SessionIn(welcome[0]), 1, keys[PhoneId]) != null);
                 check("wifi its id alone isn't enough", false, IsWelcome(Send(host, join)[0]));
             }
+        }
+
+        static void SeveralPhones(Action<string, object, object> check)
+        {
+            long now = 0;
+            var keys = new Dictionary<string, byte[]>();
+            var codes = new Dictionary<string, string>();
+            var gone = new List<string>();
+            var host = new WifiHost(PcId, keys, (id, name, c) => codes[id] = c, () => now) { OnStartedOver = gone.Add };
+            Func<int, string> phoneId = i => new string((char)('1' + i), 16);
+            var phones = Enumerable.Range(0, 6).Select(i => new PairingKey()).ToList();
+            Func<int, byte[]> join = i => WifiMessage.Join(phoneId(i), false, PairingKey.Commitment(phones[i].Public), "Phone " + i);
+            Func<int, int> tryPairing = i =>
+            {
+                now += 3000;
+                for (int j = 0; j < i; j++) Send(host, join(j)); // The others are still there.
+                int answers = Send(host, join(i)).Count;
+                Send(host, WifiMessage.Reveal(phoneId(i), phones[i].Public));
+                return answers;
+            };
+            check("wifi as many phones can ask as can play", "1 1 1 1 0", string.Join(" ", Enumerable.Range(0, 5).Select(tryPairing)));
+            check("wifi each has its own code", 4, codes.Values.Distinct().Count());
+            host.Answer(phoneId(2), codes[phoneId(2)], true);
+            check("wifi they can be answered in any order", phoneId(2), string.Join(",", keys.Keys));
+            host.Answer(phoneId(0), codes[phoneId(1)], true);
+            check("wifi one phone's code doesn't allow another", 1, keys.Count);
+
+            for (int i = 0; i < 10; i++)
+            {
+                now += 3000;
+                Send(host, join(1));
+                host.Expire();
+            }
+            check("wifi a question goes once its phone does", phoneId(0) + "," + phoneId(3), string.Join(",", gone.OrderBy(g => g)));
+            host.Answer(phoneId(0), codes[phoneId(0)], true);
+            check("wifi and can't be answered any more", 1, keys.Count);
+            host.Answer(phoneId(1), codes[phoneId(1)], true);
+            check("wifi the one that waited still can", 2, keys.Count);
+            now += 3000;
+            check("wifi which makes place for the next", 1, Send(host, join(4)).Count);
+            string before = codes[phoneId(3)];
+            codes.Remove(phoneId(3));
+            now += 3000;
+            Send(host, join(3));
+            Send(host, WifiMessage.Reveal(phoneId(3), phones[3].Public));
+            check("wifi one that comes back is asked about again, with the code it still shows", before, codes.ContainsKey(phoneId(3)) ? codes[phoneId(3)] : "not asked");
+
+            keys.Clear();
+            host = new WifiHost(PcId, keys, (id, name, c) => codes[id] = c, () => now);
+            tryPairing(0);
+            for (int i = 0; i < 30; i++)
+            {
+                now += 3000;
+                Send(host, WifiMessage.Join("00000000000000" + i.ToString("x2"), false, new byte[32], "Made up"));
+            }
+            host.Answer(phoneId(0), codes[phoneId(0)], true);
+            check("wifi made-up phones can't take away a real one's question", phoneId(0), string.Join(",", keys.Keys));
+            foreach (PairingKey phone in phones) phone.Dispose();
+
+            // What the window shows, one at a time.
+            var questions = new Questions();
+            check("nothing to ask", true, questions.Next() == null);
+            questions.Add("a", "Phone A", "1");
+            questions.Add("b", "Phone B", "2");
+            questions.Add("c", "Phone C", "3");
+            check("the first to ask goes first", "Phone A 1", questions.Next().Name + " " + questions.Open.Code);
+            check("the others wait", true, questions.Next() == null);
+            check("one that waits can go quietly", false, questions.Remove("b"));
+            check("the open one has to be closed", true, questions.Remove("a"));
+            questions.Done();
+            check("then it's the next one's turn", "Phone C", questions.Next().Name);
+            questions.Add("c", "Phone C", "4");
+            check("a phone that starts over has a new code", "3", questions.Open.Code);
+            questions.Done();
+            check("which is asked about after that", "4", questions.Next().Code);
         }
 
         static void KnownPhone(Action<string, object, object> check)

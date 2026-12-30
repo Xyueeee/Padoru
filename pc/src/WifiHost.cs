@@ -22,11 +22,21 @@ namespace Padoru
 
         const int MaxPairings = 20;
 
+        /// <summary>Connected phones repeat themselves much more often.</summary>
+        public const int HereMs = 3000;
+
+        /// <summary>Open questions at once. More phones than this can't play anyway.</summary>
+        const int MaxQuestions = 4;
+
+        /// <summary>Phones that want to pair repeat themselves much more often. One that doesn't is gone, and so is its question.</summary>
+        const int GoneMs = 15000;
+
         sealed class Session
         {
             public readonly byte[] Id = Random(8);
             public byte[] Commitment;
             public uint LastCounter, SentCounter;
+            public long Heard;
         }
 
         sealed class Pairing
@@ -35,6 +45,7 @@ namespace Padoru
             public byte[] Commitment, Shared;
             public string Name, Code;
             public bool Allowed;
+            public long LastSeen;
             public bool IsAsking { get { return Shared != null && !Allowed; } }
         }
 
@@ -59,7 +70,7 @@ namespace Padoru
         /// <summary>Called with what a connected phone says about its mode.</summary>
         public Action<string, byte[]> OnMode = delegate { };
 
-        /// <summary>Called with a phone's id if it starts over while its user is being asked, which makes the question moot.</summary>
+        /// <summary>Called with a phone's id if it starts over or goes away while its user is being asked, which makes the question moot.</summary>
         public Action<string> OnStartedOver = delegate { };
 
         /// <param name="keys">Phones already allowed, by id. New ones are added to it.</param>
@@ -90,12 +101,23 @@ namespace Padoru
                 }
                 else
                 {
-                    pairings.Remove(phoneId);
+                    Drop(phoneId);
                     nextPairing = clock() + (RefusedIntervalMs << refusals);
                     refusals = Math.Min(refusals + 1, MaxRefusals);
                     refused[phoneId] = pairing.Commitment; // The phone only gets another chance if its user tries again.
                 }
             }
+        }
+
+        /// <summary>Forgets the questions of phones that went away. Call this now and then.</summary>
+        public void Expire()
+        {
+            lock (keys)
+                foreach (string id in pairings.Where(p => p.Value.IsAsking && clock() - p.Value.LastSeen >= GoneMs).Select(p => p.Key).ToList())
+                {
+                    pairings[id].Shared = null; // The key stays, as the phone keeps to it if it comes back.
+                    OnStartedOver(id);
+                }
         }
 
         /// <summary>The phone has to pair again before it can connect.</summary>
@@ -106,7 +128,7 @@ namespace Padoru
                 keys.Remove(phoneId);
                 sessions.Remove(phoneId);
                 joining.Remove(phoneId);
-                pairings.Remove(phoneId);
+                Drop(phoneId);
             }
         }
 
@@ -180,17 +202,29 @@ namespace Padoru
         /// <summary>Returns the pairing this join belongs to, starting one if possible, or null.</summary>
         Pairing Pair(string id, WifiMessage join, Pairing current)
         {
-            if (current != null && current.Commitment.SequenceEqual(join.Commitment)) return current;
+            if (current != null && current.Commitment.SequenceEqual(join.Commitment))
+            {
+                current.LastSeen = clock();
+                return current;
+            }
             byte[] no;
             if (refused.TryGetValue(id, out no) && no.SequenceEqual(join.Commitment)) return null;
-            if (clock() < nextPairing || pairings.Any(p => p.Value.IsAsking && p.Key != id)) return null;
+            if (clock() < nextPairing || pairings.Count(p => p.Value.IsAsking && p.Key != id) >= MaxQuestions) return null;
             if (current != null && current.IsAsking) OnStartedOver(id);
             if (pairings.Count >= MaxPairings) // Someone is making up phones.
-                foreach (string other in pairings.Where(p => !p.Value.Allowed && p.Key != id).Select(p => p.Key).ToList())
-                    pairings.Remove(other);
+                foreach (string other in pairings.Where(p => !p.Value.Allowed && !p.Value.IsAsking && p.Key != id).Select(p => p.Key).ToList())
+                    Drop(other);
             nextPairing = clock() + PairingIntervalMs;
-            if (current != null) current.Mine.Dispose();
-            return pairings[id] = new Pairing { Mine = new PairingKey(), Commitment = join.Commitment, Name = join.Name };
+            Drop(id);
+            return pairings[id] = new Pairing { Mine = new PairingKey(), Commitment = join.Commitment, Name = join.Name, LastSeen = clock() };
+        }
+
+        void Drop(string id)
+        {
+            Pairing pairing;
+            if (!pairings.TryGetValue(id, out pairing)) return;
+            pairing.Mine.Dispose();
+            pairings.Remove(id);
         }
 
         void Reveal(WifiMessage reveal)
@@ -213,13 +247,20 @@ namespace Padoru
             if (!isNew && (!sessions.TryGetValue(id, out session) || !input.Session.SequenceEqual(session.Id))) return false;
             if (input.Counter <= session.LastCounter || !input.IsSignedWith(key)) return false;
             session.LastCounter = input.Counter;
+            session.Heard = clock();
             if (isNew)
             {
                 sessions[id] = session;
                 joining.Remove(id);
-                pairings.Remove(id);
+                Drop(id);
             }
             return input.IsAccepted = true;
+        }
+
+        /// <summary>Phones that said something a moment ago, also if that's only which mode they're in.</summary>
+        public List<string> Present()
+        {
+            lock (keys) return sessions.Where(s => clock() - s.Value.Heard < HereMs).Select(s => s.Key).ToList();
         }
 
         public static byte[] Random(int size)

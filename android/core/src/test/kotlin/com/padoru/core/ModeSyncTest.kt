@@ -8,10 +8,49 @@ import org.junit.Test
 class ModeSyncTest {
     private var saved: Pair<Mode, Boolean>? = null
     private var adopted = 0
+    private var savedMoves: ModeSync.Moves? = null
 
     private fun phone(mode: Mode, isNew: Boolean) = ModeSync(mode, isNew) { m, n -> saved = m to n }.apply { onAdopted = { adopted++ } }
 
     private fun ModeSync.hear(mode: Mode, isNew: Boolean) = hear(ModeSync.State(mode, isNew, false))
+
+    @Test fun `learns from the PC which way it may switch by itself`() {
+        val phone = phone(Mode.AUTOMATIC, false).apply { saveMoves = { savedMoves = it } }
+        assertEquals(ModeSync.Moves(true, true), phone.moves)
+        phone.hear(ModeSync.decode(byteArrayOf(0, 0x10, 2))!!)
+        assertEquals(ModeSync.Moves(false, true), phone.moves)
+        assertEquals(phone.moves, savedMoves)
+        phone.hear(ModeSync.decode(byteArrayOf(0, 1, 2))!!)
+        assertEquals("a new mode doesn't say it", ModeSync.Moves(false, true), phone.moves)
+        phone.hear(ModeSync.decode(byteArrayOf(0, 2, 3))!!)
+        assertEquals("nor does having to leave", ModeSync.Moves(false, true), phone.moves)
+        phone.hear(ModeSync.decode(byteArrayOf(0, 0x20, 2))!!)
+        assertEquals(ModeSync.Moves(true, false), phone.moves)
+        phone.hear(ModeSync.decode(byteArrayOf(0, 0, 2))!!)
+        assertEquals("older versions of the PC app allow both", ModeSync.Moves(true, true), phone.moves)
+    }
+
+    @Test fun `stays away once removed on the PC, until the user wants back`() {
+        assertEquals(ModeSync.Leave.REMOVED, ModeSync.decode(byteArrayOf(0, 4, 3))!!.leave)
+        assertEquals(ModeSync.Leave.FULL, ModeSync.decode(byteArrayOf(0, 2, 3))!!.leave)
+        assertNull(ModeSync.decode(byteArrayOf(0, 0, 2))!!.leave)
+        val phone = phone(Mode.AUTOMATIC, false)
+        assertEquals(2, phone.kind.toInt())
+        phone.wantsBack = true
+        assertEquals(0x12, phone.encode().last().toInt())
+        phone.hear(ModeSync.decode(byteArrayOf(6, 0, 0))!!)
+        assertEquals("the PC only asks who this is", true, phone.wantsBack)
+        phone.hear(ModeSync.decode(byteArrayOf(0, 0, 0))!!)
+        assertEquals("the PC took it back", false, phone.wantsBack)
+    }
+
+    @Test fun `hears that over Bluetooth too`() {
+        assertEquals(ModeSync.Moves(true, true), ModeSync.movesOf(0x40))
+        assertEquals(ModeSync.Moves(false, true), ModeSync.movesOf(0x41))
+        assertEquals(ModeSync.Moves(true, false), ModeSync.movesOf(0x42))
+        assertEquals(ModeSync.Moves(false, false), ModeSync.movesOf(0x43))
+        for (other in listOf<Byte>(0, 1, 0x10, 0x20, 0x30, 0x3f, 0x44, -1)) assertNull(ModeSync.movesOf(other))
+    }
 
     @Test fun `takes over what was just chosen on the PC`() {
         val phone = phone(Mode.AUTOMATIC, false)
@@ -53,16 +92,37 @@ class ModeSyncTest {
     /** Also in the PC app's ModeSyncTests.cs. */
     @Test fun `answers in the bits that no button uses`() {
         val held = GamepadState(buttons = setOf(Button.A, Button.B, Button.X))
-        assertEquals("ff7f", HidGamepad.encodeForPcApp(GamepadState(buttons = Button.entries.toSet()), Mode.PLAIN, true).toHex().take(4))
-        assertEquals("0778", HidGamepad.encodeForPcApp(held, Mode.PLAIN, true).toHex().take(4))
+        assertEquals("ffff", HidGamepad.encodeForPcApp(GamepadState(buttons = Button.entries.toSet()), Mode.PLAIN, true).toHex().take(4))
+        assertEquals("07f8", HidGamepad.encodeForPcApp(held, Mode.PLAIN, true).toHex().take(4))
         assertEquals(HidGamepad.encode(held).drop(2), HidGamepad.encodeForPcApp(held, Mode.PLAIN, true).drop(2))
+    }
+
+    /** Also in the PC app's ModeSyncTests.cs. */
+    @Test fun `says who it is over Bluetooth`() {
+        val report = HidGamepad.identity("0a1b2c3d4e5f6072", kind = 1)
+        assertEquals("00800a1b2c3d4e5f6072590100", report.toHex())
+        assertEquals(HidGamepad.encode(GamepadState()).size, report.size)
+        assertNull(ModeSync.decode(ModeSync.BLUETOOTH_WHO))
+    }
+
+    @Test fun `says whether it is a tablet`() {
+        val phone = phone(Mode.WIFI, false)
+        assertEquals("040002", phone.encode().toHex())
+        phone.isTablet = { true }
+        assertEquals("040001", phone.encode().toHex())
+    }
+
+    @Test fun `knows why it has to leave`() {
+        assertEquals(ModeSync.State(Mode.WIFI, false, false, isReplaced = true, isFull = true), ModeSync.decode(byteArrayOf(4, 2, 3)))
+        assertEquals(false, ModeSync.decode(byteArrayOf(4, 1, 3))?.isFull)
+        assertNull(ModeSync.decode(ModeSync.BLUETOOTH_FULL))
     }
 
     @Test fun `understands only valid states`() {
         assertEquals(ModeSync.State(Mode.TETHERING, true, true), ModeSync.decode(byteArrayOf(3, 1, 2)))
         assertEquals(ModeSync.State(Mode.WIFI, false, false, isReplaced = true), ModeSync.decode(byteArrayOf(4, 0, 3)))
         assertNull(ModeSync.decode(ModeSync.BLUETOOTH_REPLACED))
-        assertEquals("060100", phone(Mode.PLAIN, true).encode().toHex())
+        assertEquals("060102", phone(Mode.PLAIN, true).encode().toHex())
         assertNull(ModeSync.decode(byteArrayOf(7, 0, 0)))
         assertNull(ModeSync.decode(byteArrayOf(-1, 0, 0)))
         assertNull(ModeSync.decode(byteArrayOf(1, 0)))

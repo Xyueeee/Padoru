@@ -12,14 +12,19 @@ if ((Get-FileHash $driver -Algorithm SHA256).Hash -ne $expected) { throw "Unexpe
 $bundle = "/resource:$driver,ViGEmBus.exe", "/resource:$PSScriptRoot\driver\LICENSE-ViGEmBus.txt,ViGEmBus.txt"
 
 & $csc /nologo /warnaserror $bundle /out:$out\Tests.exe "$src\XboxReport.cs" "$src\WifiMessage.cs" "$src\PairingKey.cs" "$src\WifiHost.cs" `
-    "$src\Pairings.cs" "$src\SharedPad.cs" "$src\DriverInstaller.cs" `
-    "$src\Devices.cs" "$src\WinUsb.cs" "$src\UsbPhones.cs" "$src\UsbSetup.cs" "$src\Log.cs" "$src\Admin.cs" "$src\PhonePad.cs" "$src\BluetoothPhones.cs" `
-    "$src\Wired.cs" "$src\ModeSync.cs" "$src\FocusKeeper.cs" "$src\Tethering.cs" "$src\MidiFraming.cs" "$src\MidiPort.cs" "$PSScriptRoot\tests\*.cs"
+    "$src\Pairings.cs" "$src\Questions.cs" "$src\Persistent.cs" "$src\Watcher.cs" "$src\Players.cs" "$src\Places.cs" "$src\History.cs" "$src\Settings.cs" "$src\SafeFile.cs" "$src\Guides.cs" "$src\DeviceBook.cs" "$src\Controllers.cs" "$src\DriverInstaller.cs" `
+    "$src\Devices.cs" "$src\WinUsb.cs" "$src\UsbPhones.cs" "$src\CableUse.cs" "$src\Handover.cs" "$src\LinkLog.cs" "$src\UsbSetup.cs" "$src\Log.cs" "$src\Admin.cs" "$src\PhonePad.cs" "$src\BluetoothPhones.cs" `
+    "$src\Wired.cs" "$src\ModeSync.cs" "$src\Adoptions.cs" "$src\FocusKeeper.cs" "$src\Tethering.cs" "$src\MidiFraming.cs" "$src\MidiPort.cs" "$PSScriptRoot\tests\*.cs"
 if ($LASTEXITCODE) { exit 1 }
 & $out\Tests.exe
 if ($LASTEXITCODE) { exit 1 }
 
-& $csc /nologo /warnaserror /optimize /target:winexe /platform:x64 "/win32manifest:$PSScriptRoot\app.manifest" $bundle `
-    /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:$out\Padoru.exe "$src\*.cs"
+# The window's layout and look.
+$wpf = "$(Split-Path $csc)\WPF"
+$icons = "/resource:$PSScriptRoot\icons\Black.ico,Black.ico", "/resource:$PSScriptRoot\icons\White.ico,White.ico"
+$xaml = Get-ChildItem "$src\ui\*.xaml" | ForEach-Object { "/resource:$($_.FullName),$($_.Name)" }
+& $csc /nologo /warnaserror /optimize /target:winexe /platform:x64 "/win32manifest:$PSScriptRoot\app.manifest" "/win32icon:$PSScriptRoot\icons\Padoru.ico" $bundle $icons $xaml `
+    "/lib:$wpf" /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll `
+    /out:$out\Padoru.exe "$src\*.cs" "$src\ui\*.cs"
 if ($LASTEXITCODE) { exit 1 }
 Write-Output "Built $out\Padoru.exe"

@@ -81,4 +81,9 @@ namespace Padoru
             return typeof(DriverInstaller).Assembly.GetManifestResourceStream(name);
         }
     }
+
+    sealed class DriverMissingException : Exception
+    {
+        public DriverMissingException() : base("The ViGEmBus driver isn't installed on this PC.") { }
+    }
 }

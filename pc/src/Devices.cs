@@ -8,7 +8,7 @@ namespace Padoru
     /// <summary>Finds and opens Windows devices.</summary>
     static class Devices
     {
-        public const uint Read = 0x80000000, ReadWrite = 0xC0000000, Overlapped = 0x40000000;
+        public const uint Read = 0x80000000, Write = 0x40000000, ReadWrite = 0xC0000000, Overlapped = 0x40000000;
 
         /// <summary>Paths of every connected device of the given kind.</summary>
         public static List<string> Paths(Guid kind)
