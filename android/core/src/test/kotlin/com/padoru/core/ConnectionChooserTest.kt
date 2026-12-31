@@ -4,6 +4,8 @@ import com.padoru.core.ConnectionChooser.Bluetooth
 import com.padoru.core.ConnectionChooser.Connection
 import com.padoru.core.ConnectionChooser.Wifi
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConnectionChooserTest {
@@ -252,6 +254,46 @@ class ConnectionChooserTest {
                 }
                 if (worked && !isIdle) assertEquals(setup, last, now)
                 last = now
+            }
+        }
+    }
+
+    @Test fun `hears that the PC doesn't know this phone if Wi-Fi is wanted, or could bring the cable back`() {
+        for (mode in listOf(Mode.AUTOMATIC, Mode.WIFI, Mode.WINUSB, Mode.MIDI)) assertTrue(mode.name, ConnectionChooser.hearsUnpaired(mode, isOnCable = false))
+        for (mode in listOf(Mode.BLUETOOTH, Mode.PLAIN, Mode.TETHERING)) assertFalse(mode.name, ConnectionChooser.hearsUnpaired(mode, isOnCable = false))
+        assertTrue(ConnectionChooser.hearsUnpaired(Mode.TETHERING, isOnCable = true))
+    }
+
+    @Test fun `automatic always ends up on the best one that works, from any other`() {
+        for (firstWired in listOf(true, false)) for (firstWifi in Wifi.entries) for (firstBluetooth in Bluetooth.entries)
+            for (isWired in listOf(true, false)) for (wifi in Wifi.entries - Wifi.PAIRING) for (bluetooth in Bluetooth.entries) {
+                val chooser = ConnectionChooser()
+                for (ms in 0L..10_000 step 500) chooser.choose(Mode.AUTOMATIC, firstWired, firstWifi, firstBluetooth, isIdle = true, nowMs = ms)
+                var last: Connection? = null
+                for (ms in 10_500L..30_000 step 500) last = chooser.choose(Mode.AUTOMATIC, isWired, wifi, bluetooth, isIdle = true, nowMs = ms)
+                val best = when {
+                    isWired -> Connection.WIRED
+                    wifi == Wifi.CONNECTED || wifi == Wifi.TETHERED -> Connection.WIFI
+                    bluetooth != Bluetooth.UNAVAILABLE -> Connection.BLUETOOTH
+                    else -> Connection.WIFI
+                }
+                assertEquals("$firstWired $firstWifi $firstBluetooth, then $isWired $wifi $bluetooth", best, last)
+            }
+    }
+
+    @Test fun `what the user chose is never left, whatever happens`() {
+        val own = mapOf(
+            Mode.WINUSB to Connection.WIRED, Mode.MIDI to Connection.WIRED, Mode.TETHERING to Connection.WIFI,
+            Mode.WIFI to Connection.WIFI, Mode.BLUETOOTH to Connection.BLUETOOTH, Mode.PLAIN to Connection.BLUETOOTH,
+        )
+        assertEquals(Mode.entries.toSet() - Mode.AUTOMATIC, own.keys)
+        for ((mode, connection) in own) {
+            val chooser = ConnectionChooser()
+            var ms = 0L
+            for (isWired in listOf(true, false)) for (wifi in Wifi.entries) for (bluetooth in Bluetooth.entries) for (isIdle in listOf(true, false)) {
+                chooser.choose(Mode.AUTOMATIC, isWired, wifi, bluetooth, isIdle, ms)
+                ms += 5_000
+                assertEquals("$mode $isWired $wifi $bluetooth", connection, chooser.choose(mode, isWired, wifi, bluetooth, isIdle, ms))
             }
         }
     }

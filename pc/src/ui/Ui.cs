@@ -229,15 +229,18 @@ namespace Padoru
         }
 
         /// <param name="current">How the phone is connected now, by its id.</param>
-        public void Show(ConnectionMode mode, string current, bool mayMoveUp, bool mayMoveDown)
+        /// <param name="lacksAdmin">Whether this app has no administrator rights.</param>
+        public void Show(ConnectionMode mode, string current, bool mayMoveUp, bool mayMoveDown, bool lacksAdmin)
         {
             connection = current;
+            foreach (var option in modes) option.Value.IsEnabled = ModeSync.IsPossible(option.Key, current, lacksAdmin);
+            note.Text = mode == ConnectionMode.Automatic ? "Padoru picks the best connection."
+                : "Padoru only uses the one you choose." + (modes[ConnectionMode.WinUsb].IsEnabled ? "" : " WinUSB needs administrator rights, so open Padoru again and click Yes.");
             isUp.IsChecked = mayMoveUp;
             isDown.IsChecked = mayMoveDown;
             if (mode == shown) return;
             shown = mode;
             isAutomatic.IsChecked = mode == ConnectionMode.Automatic;
-            note.Text = mode == ConnectionMode.Automatic ? "Padoru picks the best connection." : "Padoru only uses the one you choose.";
             options.Show(mode != ConnectionMode.Automatic);
             moves.Show(mode == ConnectionMode.Automatic);
             if (wasClicked && options.IsVisible) Dispatcher.BeginInvoke(new Action(options.BringIntoView), DispatcherPriority.Background); // Once it has its size.

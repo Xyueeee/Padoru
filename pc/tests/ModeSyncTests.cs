@@ -118,6 +118,11 @@ namespace Padoru
 
         public static void Run(Action<string, object, object> check)
         {
+            Func<string, bool, string> greyed = (current, lacksAdmin) => string.Join(" ", Enum.GetValues(typeof(ConnectionMode)).Cast<ConnectionMode>().Where(m => !ModeSync.IsPossible(m, current, lacksAdmin)));
+            check("an administrator can use everything", "", greyed("1122334455667788", false));
+            check("without the rights, WinUSB can't be chosen", "WinUsb", greyed("1122334455667788", true));
+            check("nor from MIDI", "WinUsb", greyed(Wired.MidiPrefix + "x", true));
+            check("a phone that's already on it stays there", "", greyed(Wired.UsbPrefix + "x", true));
             const ConnectionMode wifi = ConnectionMode.WiFi, midi = ConnectionMode.Midi;
             check("takes over what was just chosen on the phone", "WiFi, was Midi", After(midi, false, wifi, true));
             check("and what was chosen while they were apart", "WiFi, was Midi", After(midi, false, wifi, false));
@@ -161,6 +166,12 @@ namespace Padoru
                 var said = (byte[])who.Clone();
                 said[12] = kind;
                 return (ModeSync.IsTablet(said) == null ? "-" : ModeSync.IsTablet(said).ToString()) + (ModeSync.IdentityOf(said) == null ? "!" : "");
+            })));
+            check("and whether it understands player numbers, next to the rest", "False False - / False True True / True False False", string.Join(" / ", new byte[] { 0x00, 0x11, 0x22 }.Select(kind =>
+            {
+                var said = (byte[])who.Clone();
+                said[12] = kind;
+                return ModeSync.HearsFeedback(said) + " " + ModeSync.WantsBack(said) + " " + (ModeSync.IsTablet(said) == null ? "-" : ModeSync.IsTablet(said).ToString());
             })));
             who[5] ^= 1;
             check("not if that got damaged", true, ModeSync.IdentityOf(who) == null);

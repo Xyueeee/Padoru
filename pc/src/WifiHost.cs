@@ -11,6 +11,9 @@ namespace Padoru
     /// </summary>
     sealed class WifiHost
     {
+        /// <summary>How often a phone that was just unpaired is told, as one can get lost.</summary>
+        const int LastWordTimes = 3;
+
         /// <summary>
         /// Between attempts, no matter which phone. Someone in the middle has a one in a million chance per attempt of both
         /// codes matching, so don't let them make many.
@@ -61,6 +64,7 @@ namespace Padoru
         readonly Dictionary<string, Session> joining = new Dictionary<string, Session>();
         readonly Dictionary<string, Pairing> pairings = new Dictionary<string, Pairing>();
         readonly Dictionary<string, byte[]> refused = new Dictionary<string, byte[]>(); // Commitments, by phone id.
+        readonly Queue<KeyValuePair<string, byte[]>> lastWords = new Queue<KeyValuePair<string, byte[]>>();
         int refusals;
         long nextPairing;
 
@@ -121,14 +125,34 @@ namespace Padoru
         }
 
         /// <summary>The phone has to pair again before it can connect.</summary>
-        public void Unpair(string phoneId)
+        /// <param name="lastState">What to tell it about that, see <see cref="LastWords"/>. Null for nothing.</param>
+        public void Unpair(string phoneId, byte[] lastState = null)
         {
             lock (keys)
             {
+                if (lastState != null)
+                    for (int i = 0; i < LastWordTimes; i++)
+                    {
+                        byte[] word = Mode(phoneId, lastState);
+                        if (word != null) lastWords.Enqueue(new KeyValuePair<string, byte[]>(phoneId, word));
+                    }
                 keys.Remove(phoneId);
                 sessions.Remove(phoneId);
                 joining.Remove(phoneId);
                 Drop(phoneId);
+            }
+        }
+
+        /// <summary>What to send now to phones that were just unpaired, by phone id. Signed with the key that's gone here. Call this now and then.</summary>
+        public List<KeyValuePair<string, byte[]>> LastWords()
+        {
+            lock (keys)
+            {
+                // One of each phone at a time, as what makes one get lost can last a moment.
+                List<KeyValuePair<string, byte[]>> now = lastWords.GroupBy(w => w.Key).Select(g => g.First()).ToList(), later = lastWords.Except(now).ToList();
+                lastWords.Clear();
+                foreach (KeyValuePair<string, byte[]> word in later) lastWords.Enqueue(word);
+                return now;
             }
         }
 
@@ -171,6 +195,16 @@ namespace Padoru
             {
                 Session session;
                 return sessions.TryGetValue(phoneId, out session) ? WifiMessage.Mode(pcId, session.Id, ++session.SentCounter, state, keys[phoneId]) : null;
+            }
+        }
+
+        /// <summary>Tells a connected phone about its virtual controller. Null if it isn't connected.</summary>
+        public byte[] Feedback(string phoneId, Feedback feedback)
+        {
+            lock (keys)
+            {
+                Session session;
+                return sessions.TryGetValue(phoneId, out session) ? WifiMessage.Feedback(pcId, session.Id, ++session.SentCounter, feedback, keys[phoneId]) : null;
             }
         }
 

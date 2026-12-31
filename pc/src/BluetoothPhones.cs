@@ -26,17 +26,21 @@ namespace Padoru
         readonly DeviceBook book;
         readonly Action<string, byte[]> onReport;
         readonly Func<string, bool> isRefused;
+        readonly Func<string, Feedback> feedbackFor;
         readonly Dictionary<string, Thread> threads = new Dictionary<string, Thread>(); // By phone. Only used by the finder.
         readonly ConcurrentDictionary<string, string> talking = new ConcurrentDictionary<string, string>(); // Connections, by phone.
         readonly ConcurrentDictionary<string, string> leftAlone = new ConcurrentDictionary<string, string>(); // The same, for plain controllers.
+        readonly ConcurrentDictionary<string, bool> left = new ConcurrentDictionary<string, bool>(); // Addresses of phones that said so.
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly Thread finder;
         volatile bool closing;
 
         /// <param name="onReport">Called with a connection and its report, or null once it goes quiet.</param>
         /// <param name="isRefused">Whether there's no place for the phone on this connection.</param>
-        public BluetoothPhones(DeviceBook book, Action<string, byte[]> onReport, Func<string, bool> isRefused)
+        /// <param name="feedbackFor">What to tell the phone on this connection about its virtual controller.</param>
+        public BluetoothPhones(DeviceBook book, Action<string, byte[]> onReport, Func<string, bool> isRefused, Func<string, Feedback> feedbackFor)
         {
+            this.feedbackFor = feedbackFor;
             this.book = book;
             this.onReport = onReport;
             this.isRefused = isRefused;
@@ -55,6 +59,15 @@ namespace Padoru
         {
             get { return talking.Values.Concat(leftAlone.Values).Any(c => book.ModeOf(c) == ConnectionMode.Plain); }
         }
+
+        /// <summary>Whether the phone with this Bluetooth address is a controller at the moment.</summary>
+        public bool IsTalking(string address)
+        {
+            return talking.Values.Concat(leftAlone.Values).Contains(Wired.BluetoothPrefix + address);
+        }
+
+        /// <summary>Whether that phone was one and said that it leaves.</summary>
+        public bool HasLeft(string address) { return left.ContainsKey(address); }
 
         /// <summary>What the paths of a phone's channels have in common.</summary>
         public static string Phone(string path)
@@ -96,6 +109,12 @@ namespace Padoru
                 if (threads.ContainsKey(phone) || leftAlone.ContainsKey(phone)) continue;
                 List<PhonePad> pads = found.Select(PhonePad.Open).Where(p => p != null).ToList();
                 if (pads.Count == 0) continue;
+                // An open one can't be hidden while the phone is away.
+                if (!pads[0].IsThere())
+                {
+                    foreach (PhonePad pad in pads) pad.Dispose();
+                    continue;
+                }
                 threads[phone] = new Thread(() => Serve(phone, pads)) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
                 threads[phone].Start();
             }
@@ -108,10 +127,14 @@ namespace Padoru
                 PhonePad pad = WaitForInput(pads);
                 if (pad == null) return;
                 string connection = Wired.BluetoothPrefix + (pad.Address ?? phone.Replace(" ", ""));
+                bool unused;
+                if (pad.Address != null) left.TryRemove(pad.Address, out unused);
                 talking[phone] = connection;
                 pad.IsPicked = true;
-                End end = Listen(pad, connection, PhonePad.NameOf(pad.Address) ?? "Phone", book, onReport, () => isRefused(connection), () => closing, () => clock.ElapsedMilliseconds);
+                End end = Listen(pad, connection, PhonePad.NameOf(pad.Address) ?? "Phone", book, onReport, () => isRefused(connection), () => closing, () => clock.ElapsedMilliseconds,
+                    () => feedbackFor(connection));
                 if (end == End.LeftAlone) leftAlone[phone] = connection;
+                if (pad.Address != null && pad.HasLeft) left[pad.Address] = true;
                 // It was told to leave. If it takes too long, it may have come back before this could notice that it was gone.
                 if (end == End.Refused) for (long start = clock.ElapsedMilliseconds; !closing && clock.ElapsedMilliseconds - start < StopMs && IsTalking(pad, ReadMs);) { }
             }
@@ -145,7 +168,7 @@ namespace Padoru
                         pad.Dispose();
                     }
                 }
-                if (pads.Count == 0) return null;
+                if (pads.Count == 0 || !pads[0].IsThere()) return null;
                 if (talking != null)
                 {
                     // It talks on the channel that games see until it's asked to use the private one.
@@ -184,15 +207,18 @@ namespace Padoru
         /// </summary>
         /// <param name="name">What Windows calls the phone.</param>
         /// <param name="clock">Milliseconds since any fixed point.</param>
+        /// <param name="feedback">What to tell the phone about its virtual controller.</param>
         public static End Listen(IPhonePad phone, string connection, string name, DeviceBook book, Action<string, byte[]> onReport, Func<bool> isRefused,
-            Func<bool> isStopping, Func<long> clock)
+            Func<bool> isStopping, Func<long> clock, Func<Feedback> feedback)
         {
             ModeSync modes = null; // Once it's settled who this is.
             long heard = clock();
             long? told = null, asked = null, confirmed = null;
             int tells = 0, asks = 0;
             bool? saysMode = null; // Older versions of the app don't.
-            bool isAbleToSay = false, isNewThere = false;
+            bool isAbleToSay = false, isNewThere = false, hearsFeedback = false;
+            byte? player = null; // What it was told last.
+            long playerMs = 0;
             phone.Claim = 1;
             book.Reopened(connection);
             try
@@ -214,7 +240,11 @@ namespace Padoru
                         heard = clock();
                         string id = phone.IsPrivate ? ModeSync.IdentityOf(first) : null;
                         isAbleToSay = phone.IsPrivate && ModeSync.KnowsItself(first);
-                        if (id != null) book.Identify(connection, id, name, ModeSync.IsTablet(first), ModeSync.WantsBack(first));
+                        if (id != null)
+                        {
+                            book.Identify(connection, id, name, ModeSync.IsTablet(first), ModeSync.WantsBack(first));
+                            hearsFeedback = ModeSync.HearsFeedback(first);
+                        }
                         else if (isAbleToSay && asks < MaxAsks)
                         {
                             if (phone.Message != null || asked != null && clock() - asked < AskMs) continue;
@@ -259,8 +289,18 @@ namespace Padoru
                         tells++;
                         told = clock();
                     }
+                    byte number = feedback().BluetoothPlayer;
+                    if (hearsFeedback && saysMode == true && modes.Mode != ConnectionMode.Plain && phone.Message == null && (player != number || clock() - playerMs >= TellMs))
+                    {
+                        phone.Message = player = number;
+                        playerMs = clock();
+                    }
                     byte[] report = phone.Read(ReadMs);
-                    if (report != null && phone.IsPrivate && ModeSync.IdentityOf(report) != null) continue; // An answer that came late.
+                    if (report != null && phone.IsPrivate && ModeSync.IdentityOf(report) != null) // An answer that came late.
+                    {
+                        hearsFeedback = ModeSync.HearsFeedback(report);
+                        continue;
+                    }
                     if (report != null)
                     {
                         heard = clock();

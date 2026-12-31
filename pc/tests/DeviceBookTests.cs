@@ -43,6 +43,8 @@ namespace Padoru
                 book.Identify(Wired.BluetoothPrefix + "001122334455", id, "OPPO");
                 book.Remove(id);
                 check("a removed phone isn't listed", 0, book.Devices.Length);
+                check("how it was used over Bluetooth is still known, to hide it when this app closes", ConnectionMode.Automatic, book.ModeOnBluetooth(Wired.BluetoothPrefix + "001122334455"));
+                check("but not for a phone that was never here", null, book.ModeOnBluetooth(Wired.BluetoothPrefix + "554433221100"));
                 check("its input doesn't count, also before it says anything new", true, book.IsRemoved(midi));
                 book.HearCable(midi, says(2), serial);
                 check("it doesn't come back by talking", 0, book.Devices.Length);
@@ -59,6 +61,8 @@ namespace Padoru
                 check("an old request in the cable doesn't count", 0, book.Devices.Length);
                 book.HearCable(midi, says(0x12), serial);
                 check("it's back once the user asks on the phone", "1 False", book.Devices.Length + " " + book.IsRemoved(midi));
+                check("with its name, which it can't say on the cable", "OPPO", book.Find(id).Name);
+                check("and its Bluetooth address, which it can't say there either", Wired.BluetoothPrefix + "001122334455", book.Find(id).Bluetooth);
                 check("also after a restart", 1, new DeviceBook(path).Devices.Length);
                 book.Remove(id);
                 book.MayReturn = true;
@@ -74,7 +78,42 @@ namespace Padoru
                 book.Find(id).Modes.Pick(ConnectionMode.Bluetooth);
                 check("back over Bluetooth, its cable is left alone", ConnectionMode.Bluetooth, book.ModeOfSerial(serial));
                 check("also after a restart", ConnectionMode.Bluetooth, new DeviceBook(path).ModeOfSerial(serial));
+                book.Add(id, DeviceBook.Unnamed);
+                book.Identify(Wired.BluetoothPrefix + "001122334455", id, "OPPO");
+                check("a real name replaces what stood in for it", "OPPO", book.Find(id).Name);
+                book.Add(id, "My phone");
+                book.Identify(Wired.BluetoothPrefix + "001122334455", id, "OPPO");
+                check("but not another real one", "My phone", book.Find(id).Name);
                 check("a tablet that asks is still one", true, ModeSync.IsTablet((byte)0x11));
+            }
+            finally { File.Delete(path); }
+        }
+
+        /// <summary>Unpaired on the phone, it isn't listed any more, but its cable is still its own once it's back.</summary>
+        static void Forgotten(Action<string, object, object> check)
+        {
+            const string id = "0102030405060708", serial = "R5AB12CD34E", bluetooth = Wired.BluetoothPrefix + "001122334455";
+            string path = Path.Combine(Path.GetTempPath(), "padoru-forgotten-" + Guid.NewGuid().ToString("N") + ".dat");
+            try
+            {
+                var book = new DeviceBook(path);
+                book.Identify(bluetooth, id, "Phone");
+                book.Find(id).Serial = serial;
+                book.Forget(id);
+                check("a forgotten phone isn't listed, nor kept away", "0 False", book.Devices.Length + " " + book.IsRemoved(bluetooth));
+                check("its cable is free for any use", ConnectionMode.Automatic, book.ModeOfSerial(serial));
+                book.Add(id, "Phone").Modes.Pick(WiFi);
+                check("paired again for Wi-Fi, its cable is left alone", WiFi, book.ModeOfSerial(serial));
+                check("its Bluetooth address is known too", bluetooth, book.Find(id).Bluetooth);
+                book.Forget(id);
+                book = new DeviceBook(path);
+                check("a restart doesn't list it", 0, book.Devices.Length);
+                book.Add(id, "Phone").Modes.Pick(WiFi);
+                check("and keeps its cable too", WiFi, book.ModeOfSerial(serial));
+                book.Forget(id);
+                book.Add("1112131415161718", "Other").Serial = serial;
+                book.Add(id, "Phone");
+                check("unless another entry has that cable by now", "1112131415161718", book.WhoIs("usb:x", serial));
             }
             finally { File.Delete(path); }
         }
@@ -83,6 +122,7 @@ namespace Padoru
         {
             OldMessages(check);
             Removed(check);
+            Forgotten(check);
             Connections(check);
             OverBluetooth(check);
             Modes(check);

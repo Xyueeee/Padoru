@@ -89,9 +89,10 @@
 
   <!-- A row of the settings, with its switch at the end like in Windows. All of it can be clicked. -->
   <Style x:Key="SettingSwitch" TargetType="CheckBox">
+    <Setter Property="BorderThickness" Value="0,0,0,1"/>
     <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="FocusVisualStyle" Value="{StaticResource FocusInside}"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
-      <Border x:Name="Box" Background="Transparent" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="12"><DockPanel>
+      <Border x:Name="Box" Background="Transparent" BorderBrush="{DynamicResource Line}" BorderThickness="{TemplateBinding BorderThickness}" Padding="12"><DockPanel>
         <Border x:Name="Track" DockPanel.Dock="Right" Width="40" Height="22" CornerRadius="11" Background="{DynamicResource Level}" Margin="16,0,0,0" VerticalAlignment="Center">
           <Ellipse x:Name="Knob" Width="16" Height="16" Fill="{DynamicResource Knob}" HorizontalAlignment="Left" Margin="3,0"/>
         </Border>

@@ -41,6 +41,12 @@ class CableProtocolTest {
         assertNull(CableProtocol.mode("506164010802".hexToBytes(), 6))
     }
 
+    @Test fun `reads the player number`() {
+        assertEquals(Feedback(4, 0, 255), CableProtocol.feedback("506164010c0400ff".hexToBytes(), 8))
+        assertNull(CableProtocol.feedback("5061640109020101".hexToBytes(), 8))
+        assertNull(CableProtocol.mode("506164010c0400ff".hexToBytes(), 8))
+    }
+
     @Test fun `only talks to Padoru`() {
         assertEquals(true, CableProtocol.isPc("Padoru", "Padoru PC"))
         assertEquals(false, CableProtocol.isPc("Android", "Android Auto"))

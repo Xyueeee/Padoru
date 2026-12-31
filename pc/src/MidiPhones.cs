@@ -18,6 +18,7 @@ namespace Padoru
         readonly DeviceBook book;
         readonly Func<string, bool> isHeld;
         readonly Action<string, byte[]> onReport;
+        readonly Func<string, Feedback> feedbackFor;
         readonly byte[] beacon;
         readonly Thread finder;
         readonly Dictionary<string, Thread> threads = new Dictionary<string, Thread>(); // By phone. Only used by the finder.
@@ -25,8 +26,10 @@ namespace Padoru
 
         /// <param name="onReport">Called with a phone's id and its report, or null once it goes quiet.</param>
         /// <param name="isHeld">Whether something else needs a phone's MIDI now, by its serial number, which is empty if it has none.</param>
-        public MidiPhones(string pcId, DeviceBook book, Action<string, byte[]> onReport, Func<string, bool> isHeld)
+        /// <param name="feedbackFor">What to tell the phone on this connection about its virtual controller.</param>
+        public MidiPhones(string pcId, DeviceBook book, Action<string, byte[]> onReport, Func<string, bool> isHeld, Func<string, Feedback> feedbackFor)
         {
+            this.feedbackFor = feedbackFor;
             this.book = book;
             this.isHeld = isHeld;
             this.onReport = onReport;
@@ -98,17 +101,21 @@ namespace Padoru
         {
             Stopwatch sinceBeacon = null, sinceTaken = Stopwatch.StartNew(), sinceReport = Stopwatch.StartNew();
             bool isSilent = true;
+            var told = new Feedback();
             try
             {
                 while (!closing && !isHeld(serial))
                 {
-                    if (sinceBeacon == null || sinceBeacon.ElapsedMilliseconds >= BeaconMs)
+                    bool isDue = sinceBeacon == null || sinceBeacon.ElapsedMilliseconds >= BeaconMs;
+                    if (isDue)
                     {
                         if (!IsThere(id)) throw new IOException("The phone left MIDI mode.");
                         if (port.Write(beacon) && port.Write(book.CableMessage(id))) sinceTaken.Restart();
                         else if (sinceTaken.ElapsedMilliseconds >= StuckMs) throw new IOException("The phone doesn't take anything.");
                         sinceBeacon = Stopwatch.StartNew();
                     }
+                    Feedback feedback = feedbackFor(id);
+                    if ((isDue || !feedback.Equals(told)) && port.Write(feedback.CableMessage)) told = feedback;
                     byte[] report = port.Read(TimeoutMs);
                     if (report != null) book.HearCable(id, report, serial);
                     if (report != null && report.Length == UsbPhones.ReportSize)

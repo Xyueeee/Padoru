@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -14,13 +16,23 @@ import com.padoru.core.Action
 import com.padoru.core.Button
 import com.padoru.core.Control
 import com.padoru.core.Dpad
+import com.padoru.core.Flash
 import com.padoru.core.GamepadState
 import com.padoru.core.PadLayout
+import com.padoru.core.Profile
 import com.padoru.core.TouchMapper
 
 /** Draws the controller and reports every change in what's being pressed. */
 @SuppressLint("ViewConstructor")
-class PadView(context: Context, private val onChange: (GamepadState) -> Unit) : View(context) {
+class PadView(context: Context, profile: Profile, private val onChange: (GamepadState) -> Unit) : View(context) {
+
+    /** What's drawn and touched. Changing it lets go of everything. */
+    var profile = profile
+        set(value) {
+            if (field == value) return
+            field = value
+            rebuildLayout()
+        }
 
     private var layout = PadLayout(emptyList())
     private var mapper = TouchMapper(layout)
@@ -28,22 +40,42 @@ class PadView(context: Context, private val onChange: (GamepadState) -> Unit) : 
     private var insetLeft = 0
     private var insetRight = 0
 
-    private val key = context.getColor(R.color.padoru_red)
-    private val label = context.getColor(R.color.pad_label)
-    private val line = context.getColor(R.color.pad_line)
-    private val panel = context.getColor(R.color.pad_panel)
-    private val pressedKey = context.getColor(R.color.pad_pressed)
-    private val pressedLabel = context.getColor(R.color.pad_pressed_label)
+    /** Something that lights up while it's pressed. */
+    private class Lamp {
+        private val flash = Flash()
+        private var presses = 0
+        private var isDown = false
+        val isSettled get() = flash.isSettled
+
+        fun set(isDown: Boolean) {
+            if (isDown && !this.isDown) presses++
+            this.isDown = isDown
+        }
+
+        /** Call this once for every picture. */
+        fun isLit(now: Long) = flash.update(isDown, presses, now).also { presses = 0 }
+    }
+
+    private val buttons = Button.entries.associateWith { Lamp() }
+    private val leftTrigger = Lamp()
+    private val rightTrigger = Lamp()
+    private val arms = DPAD_ARMS.map { Lamp() }
+    private val lamps = buttons.values + leftTrigger + rightTrigger + arms
+
+    private val background = context.getColor(R.color.background)
+    private val label = context.getColor(R.color.text)
+    private val ring = context.getColor(R.color.ring)
+    private val icons = Icons(context)
+    private val cross = Path()
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 2 * resources.displayMetrics.density
-        color = line
+        strokeJoin = Paint.Join.ROUND
     }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
+        typeface = MEDIUM
     }
 
     /** Lets go of everything, for when the app loses the screen mid-press. */
@@ -73,8 +105,9 @@ class PadView(context: Context, private val onChange: (GamepadState) -> Unit) : 
     private fun rebuildLayout() {
         if (width == 0 || height == 0) return
         val usableWidth = (width - insetLeft - insetRight).toFloat()
-        layout = PadLayout.create(insetLeft.toFloat(), 0f, usableWidth, height.toFloat())
+        layout = profile.layout(insetLeft.toFloat(), 0f, usableWidth, height.toFloat())
         mapper = TouchMapper(layout)
+        outline.strokeWidth = Profile.unit(usableWidth, height.toFloat()) / 2
         update()
         invalidate()
     }
@@ -105,77 +138,98 @@ class PadView(context: Context, private val onChange: (GamepadState) -> Unit) : 
             new.leftTrigger > state.leftTrigger || new.rightTrigger > state.rightTrigger
         state = new
         onChange(new)
+        for ((button, lamp) in buttons) lamp.set(button in new.buttons)
+        leftTrigger.set(new.leftTrigger > 0)
+        rightTrigger.set(new.rightTrigger > 0)
+        for ((arm, lamp) in DPAD_ARMS.zip(arms)) lamp.set(new.dpad in arm.third)
         if (pressed) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
+        val now = SystemClock.uptimeMillis()
         for (control in layout.controls) {
             when (val action = control.action) {
-                is Action.Press -> drawButton(canvas, control, nameOf(action.button), action.button in state.buttons)
+                is Action.Press -> drawButton(canvas, control, action.button, buttons.getValue(action.button).isLit(now))
                 is Action.Trigger -> {
-                    val value = if (action.left) state.leftTrigger else state.rightTrigger
-                    drawButton(canvas, control, if (action.left) "LT" else "RT", value > 0)
+                    val isLit = (if (action.left) leftTrigger else rightTrigger).isLit(now)
+                    drawShape(canvas, control, isLit)
+                    drawName(canvas, control, if (action.left) "LT" else "RT", BAR_TEXT, isLit)
                 }
                 is Action.Stick ->
                     if (action.left) drawStick(canvas, control, state.leftX, state.leftY)
                     else drawStick(canvas, control, state.rightX, state.rightY)
-                Action.DirectionPad -> drawDpad(canvas, control)
+                Action.DirectionPad -> drawDpad(canvas, control, now)
             }
+        }
+        if (lamps.any { !it.isSettled }) postInvalidateOnAnimation()
+    }
+
+    private fun drawButton(canvas: Canvas, c: Control, button: Button, isLit: Boolean) {
+        drawShape(canvas, c, isLit)
+        val color = if (isLit) background else label
+        when (button) {
+            Button.BACK -> icons.draw(canvas, R.drawable.ic_view, c.cx, c.cy, c.halfHeight * 1.15f, color)
+            Button.START -> icons.draw(canvas, R.drawable.ic_menu, c.cx, c.cy, c.halfHeight * 1.15f, color)
+            Button.GUIDE -> icons.draw(canvas, R.drawable.ic_home, c.cx, c.cy, c.halfHeight * 1.3f, color)
+            Button.LS -> drawName(canvas, c, "L3", BAR_TEXT, isLit)
+            Button.RS -> drawName(canvas, c, "R3", BAR_TEXT, isLit)
+            else -> drawName(canvas, c, button.name, if (c.round) ROUND_TEXT else BAR_TEXT, isLit)
         }
     }
 
-    private fun drawButton(canvas: Canvas, c: Control, name: String, pressed: Boolean) {
-        fill.color = if (pressed) pressedKey else key
-        if (c.round) {
-            canvas.drawCircle(c.cx, c.cy, c.halfWidth, fill)
-            canvas.drawCircle(c.cx, c.cy, c.halfWidth, outline)
-        } else {
-            val l = c.cx - c.halfWidth
-            val t = c.cy - c.halfHeight
-            val r = c.cx + c.halfWidth
-            val b = c.cy + c.halfHeight
-            canvas.drawRoundRect(l, t, r, b, c.halfHeight, c.halfHeight, fill)
-            canvas.drawRoundRect(l, t, r, b, c.halfHeight, c.halfHeight, outline)
+    private fun drawShape(canvas: Canvas, c: Control, isLit: Boolean) {
+        fill.color = label
+        outline.color = if (isLit) label else ring
+        for (paint in if (isLit) listOf(fill, outline) else listOf(outline)) {
+            if (c.round) canvas.drawCircle(c.cx, c.cy, c.halfWidth, paint)
+            else canvas.drawRoundRect(c.cx - c.halfWidth, c.cy - c.halfHeight, c.cx + c.halfWidth, c.cy + c.halfHeight, c.halfHeight, c.halfHeight, paint)
         }
-        text.color = if (pressed) pressedLabel else label
-        text.textSize = c.halfHeight * 0.9f
+    }
+
+    private fun drawName(canvas: Canvas, c: Control, name: String, size: Float, isLit: Boolean) {
+        text.color = if (isLit) background else label
+        text.textSize = c.halfHeight * size
         canvas.drawText(name, c.cx, c.cy - (text.ascent() + text.descent()) / 2, text)
     }
 
     private fun drawStick(canvas: Canvas, c: Control, x: Float, y: Float) {
-        fill.color = panel
-        canvas.drawCircle(c.cx, c.cy, c.halfWidth, fill)
+        outline.color = ring
         canvas.drawCircle(c.cx, c.cy, c.halfWidth, outline)
-        val travel = c.halfWidth * 0.5f
-        fill.color = key
-        canvas.drawCircle(c.cx + x * travel, c.cy + y * travel, c.halfWidth * 0.5f, fill)
-        canvas.drawCircle(c.cx + x * travel, c.cy + y * travel, c.halfWidth * 0.5f, outline)
+        val knob = c.halfWidth * 0.52f
+        val travel = c.halfWidth - knob
+        fill.color = background
+        canvas.drawCircle(c.cx + x * travel, c.cy + y * travel, knob, fill)
+        canvas.drawCircle(c.cx + x * travel, c.cy + y * travel, knob, outline)
     }
 
-    private fun drawDpad(canvas: Canvas, c: Control) {
-        fill.color = panel
-        canvas.drawCircle(c.cx, c.cy, c.halfWidth, fill)
-        canvas.drawCircle(c.cx, c.cy, c.halfWidth, outline)
-        for ((x, y, directions) in DPAD_ARMS) {
-            fill.color = if (state.dpad in directions) pressedKey else key
-            val armX = c.cx + x * c.halfWidth * 0.58f
-            val armY = c.cy + y * c.halfWidth * 0.58f
-            val half = c.halfWidth * 0.24f
-            canvas.drawRoundRect(armX - half, armY - half, armX + half, armY + half, half / 3, half / 3, fill)
+    private fun drawDpad(canvas: Canvas, c: Control, now: Long) {
+        val half = c.halfWidth * 0.33f
+        val end = c.halfWidth * 0.86f
+        fill.color = label
+        for ((arm, lamp) in DPAD_ARMS.zip(arms)) {
+            if (!lamp.isLit(now)) continue
+            val (x, y) = arm
+            val middle = (half + end) / 2
+            val length = (end - half) / 2
+            val halfX = if (x == 0f) half else length
+            val halfY = if (y == 0f) half else length
+            canvas.drawRect(c.cx + x * middle - halfX, c.cy + y * middle - halfY, c.cx + x * middle + halfX, c.cy + y * middle + halfY, fill)
         }
-    }
-
-    private fun nameOf(button: Button) = when (button) {
-        Button.LS -> "L3"
-        Button.RS -> "R3"
-        Button.BACK -> "⧉"
-        Button.START -> "☰"
-        Button.GUIDE -> "★"
-        else -> button.name
+        cross.rewind()
+        cross.moveTo(c.cx - half, c.cy - end)
+        for ((x, y) in listOf(half to -end, half to -half, end to -half, end to half, half to half, half to end, -half to end, -half to half, -end to half, -end to -half, -half to -half))
+            cross.lineTo(c.cx + x, c.cy + y)
+        cross.close()
+        outline.color = ring
+        canvas.drawPath(cross, outline)
     }
 
     private companion object {
+        // How large the letters are, compared to half of the control's height.
+        const val ROUND_TEXT = 0.85f
+        const val BAR_TEXT = 0.73f
+
         val DPAD_ARMS = listOf(
             Triple(0f, -1f, setOf(Dpad.UP_LEFT, Dpad.UP, Dpad.UP_RIGHT)),
             Triple(1f, 0f, setOf(Dpad.UP_RIGHT, Dpad.RIGHT, Dpad.DOWN_RIGHT)),

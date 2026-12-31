@@ -36,9 +36,10 @@ namespace Padoru
         readonly DeviceBook book;
         readonly Action<string, byte[]> onReport;
         readonly Action<IEnumerable<string>> onListening;
+        readonly Func<string, Feedback> feedbackFor;
         readonly Handover handover;
         readonly Dictionary<string, Stopwatch> midiWaits = new Dictionary<string, Stopwatch>(); // By serial number. Only used by the finder.
-        readonly Func<string, bool> isElsewhere, hasOtherWay, opensApp;
+        readonly Func<string, bool> isElsewhere, hasOtherWay, opensApp, isNew;
         readonly Func<ICollection<string>> strangers;
         readonly CableUse use;
         readonly HashSet<string> listening = new HashSet<string>(); // Also the lock for it.
@@ -83,6 +84,9 @@ namespace Padoru
         /// <param name="serial">Its serial number on USB, or null if it isn't known.</param>
         public bool IsStuck(string serial) { return serial != null && stuck.Values.Contains(serial); }
 
+        /// <summary>See <see cref="CableUse.LookAgain"/>.</summary>
+        public void LookAgain() { use.LookAgain(); }
+
         /// <summary>After <see cref="Hold"/>, waits until those phones are really let go of.</summary>
         public void WaitUntilFree()
         {
@@ -95,14 +99,18 @@ namespace Padoru
         /// <param name="handover">Tells whether a phone can play on without its cable.</param>
         /// <param name="opensApp">Whether plugging in a phone may open Padoru on it, by its serial number.</param>
         /// <param name="hasOtherWay">Whether a phone is paired, by its serial number.</param>
+        /// <param name="isNew">Whether a phone was just added for WinUSB, by its serial number.</param>
         /// <param name="strangers">Phones that are connected in another way and may use the cable, but it isn't known which one. See <see cref="CableUse.Meet"/>.</param>
-        public UsbPhones(string pcId, DeviceBook book, Action<string, byte[]> onReport, Action<IEnumerable<string>> onListening, Func<string, bool> isElsewhere, Handover handover, Func<string, bool> opensApp, Func<string, bool> hasOtherWay, Func<ICollection<string>> strangers)
+        /// <param name="feedbackFor">What to tell the phone on this connection about its virtual controller.</param>
+        public UsbPhones(string pcId, DeviceBook book, Action<string, byte[]> onReport, Action<IEnumerable<string>> onListening, Func<string, bool> isElsewhere, Handover handover, Func<string, bool> opensApp, Func<string, bool> hasOtherWay, Func<string, bool> isNew, Func<ICollection<string>> strangers, Func<string, Feedback> feedbackFor)
         {
+            this.feedbackFor = feedbackFor;
             Stopwatch clock = Stopwatch.StartNew();
             use = new CableUse(() => clock.ElapsedMilliseconds);
             this.isElsewhere = isElsewhere;
             this.opensApp = opensApp;
             this.hasOtherWay = hasOtherWay;
+            this.isNew = isNew;
             this.strangers = strangers;
             this.handover = handover;
             this.onListening = onListening;
@@ -222,14 +230,13 @@ namespace Padoru
         /// </summary>
         void FollowModes(Func<string, bool> mayInvite)
         {
-            // When automatic, MIDI is fine as it is.
-            List<UsbSetup.Phone> others = UsbSetup.OtherModes().Where(p => mayInvite(p.Serial) && (!p.IsMidi || book.ModeOfSerial(p.Serial) == ConnectionMode.WinUsb && MayTakeMidi(p.Serial))).ToList();
+            List<UsbSetup.Phone> others = UsbSetup.OtherModes().Where(p => mayInvite(p.Serial) && (!p.IsMidi || CableUse.MayTakeMidi(book.ModeOfSerial(p.Serial), isNew(p.Serial)) && IsMidiFree(p.Serial))).ToList();
             takingMidi = others.Where(p => p.IsMidi).Select(p => p.Serial).ToList();
             List<string> modes = others.Select(p => p.Id).ToList(), debugging = UsbSetup.DebuggingOnly().Where(p => mayInvite(UsbSetup.SerialOf(p))).ToList();
             foreach (string gone in tries.Keys.Except(modes).Except(debugging).ToList()) tries.Remove(gone);
-            bool isNew = modes.Count == 0 && MidiPort.Phones().Count == 0 && UsbSetup.Phones().Any(p => mayInvite(p.Serial));
-            if (isNew && !needsSetup) Log.Write("USB: a phone is plugged in that isn't set up for WinUSB. To use the cable, set it up with \"Add a phone\".");
-            needsSetup = isNew;
+            bool needsIt = modes.Count == 0 && MidiPort.Phones().Count == 0 && UsbSetup.Phones().Any(p => mayInvite(p.Serial));
+            if (needsIt && !needsSetup) Log.Write("USB: a phone is plugged in that isn't set up for WinUSB. To use the cable, set it up with \"Add a phone\".");
+            needsSetup = needsIt;
             foreach (string id in modes)
             {
                 if (!MayTry(id)) continue;
@@ -259,7 +266,7 @@ namespace Padoru
         }
 
         /// <summary>Taking a phone's MIDI ends it, so a phone that plays over it first gets a moment to connect in another way.</summary>
-        bool MayTakeMidi(string serial)
+        bool IsMidiFree(string serial)
         {
             Device device = serial == "" ? null : book.Devices.FirstOrDefault(d => d.Serial == serial);
             Stopwatch waited;
@@ -304,7 +311,11 @@ namespace Padoru
                         if (IsStopping(serial)) return;
                         isOver = IsOver(serial, false);
                     }
-                    else Log.Write(Invite(phone) ? "USB: asked the phone to switch to accessory mode." : "USB: the phone can't switch to accessory mode.", WhoIs(path, serial));
+                    else
+                    {
+                        if (serial != "") UsbSetup.NameOf(serial); // For later.
+                        Log.Write(Invite(phone) ? "USB: asked the phone to switch to accessory mode." : "USB: the phone can't switch to accessory mode.", WhoIs(path, serial));
+                    }
                 }
                 if (isOver)
                 {
@@ -381,12 +392,14 @@ namespace Padoru
             string id = Wired.UsbPrefix + path;
             Stopwatch sinceBeacon = null, sinceReport = Stopwatch.StartNew();
             bool isSilent = true, isReached = false, isHeard = false;
+            var told = new Feedback();
             book.Recognise(id, serial);
             try
             {
                 while (!IsStopping(serial) && !IsOver(serial, !isSilent))
                 {
-                    if (sinceBeacon == null || sinceBeacon.ElapsedMilliseconds >= BeaconMs)
+                    bool isDue = sinceBeacon == null || sinceBeacon.ElapsedMilliseconds >= BeaconMs;
+                    if (isDue)
                     {
                         bool wasReached = isReached;
                         isReached = phone.Write(beacon);
@@ -403,6 +416,12 @@ namespace Padoru
                         }
                         else if (isHeard) return;
                         sinceBeacon = Stopwatch.StartNew();
+                    }
+                    Feedback feedback = feedbackFor(id);
+                    if (isReached && (isDue || !feedback.Equals(told)))
+                    {
+                        phone.Write(feedback.CableMessage);
+                        told = feedback;
                     }
                     byte[] report = phone.Read();
                     if (report != null) book.HearCable(id, report, serial, !isReached);

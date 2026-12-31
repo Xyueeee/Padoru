@@ -36,7 +36,7 @@ namespace Padoru
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(LookMs) };
         readonly FrameworkElement[] pages;
         readonly Button back;
-        const int SettingsPage = 2, HelpPage = 3, LogPage = 4, DevicePage = 5, AddPage = 6; // The first ones are in the order of the menu.
+        const int SettingsPage = 2, HelpPage = 3, LogPage = 4, DevicePage = 5, AddPage = 6, NetworksPage = 7; // The first ones are in the order of the menu.
 
         readonly ListBox tabs, devices, places, ways, deviceWaysList;
         readonly ObservableCollection<Row> deviceRows = new ObservableCollection<Row>(), placeRows = new ObservableCollection<Row>();
@@ -51,13 +51,13 @@ namespace Padoru
         List<Place> shownPlaces = new List<Place>();
         string openDevice; // The one whose page is open, by id.
         bool isAdding; // Whether the pages for adding a phone are open.
+        bool isManaging; // Whether the list of networks is open.
         Guide guide; // The one that's open there, or null while picking one.
         int step;
         string guideDevice; // The phone that the guide is for, by id, or null for a new one.
         Action leaveGuide; // Goes back to where it was opened, or null for the ways to connect.
         Topic switching; // What the selected phone still needs, or null.
-        string[] before = new string[0]; // The connections from when the guide was opened.
-        string arrived; // The connection of the phone that came since, or null.
+        Arrival arrival; // The phone that came since the guide was opened.
         string shownLogFor;
         string[] logPhones = new string[0]; // Their ids, as in the filter, which starts with everything.
         int shownLog = -1;
@@ -73,6 +73,8 @@ namespace Padoru
         string shownPhone; // The one whose controller is selected, by id, or null.
         bool hasPicked, isPicking; // Whether the selected controller was the user's choice, and whether it's being selected here.
         Point? dragStart;
+        NetworkFacts asked; // The network that the question at the top is about, or null.
+        string shownNetworks;
         volatile HashSet<string> notSetUp = new HashSet<string>(); // Phones that WinUSB isn't set up for. Replaced, never changed.
         long setupMs = -SetupMs;
         int isLookingAtSetup;
@@ -98,7 +100,7 @@ namespace Padoru
             back = Find<Button>("Back");
             logText = Find<TextBox>("LogText");
             logFilter = Find<ComboBox>("LogFilter");
-            pages = new[] { "DevicesPage", "ControllersPage", "SettingsPage", "HelpPage", "LogPage", "DevicePage", "AddPage" }.Select(Find<FrameworkElement>).ToArray();
+            pages = new[] { "DevicesPage", "ControllersPage", "SettingsPage", "HelpPage", "LogPage", "DevicePage", "AddPage", "NetworksPage" }.Select(Find<FrameworkElement>).ToArray();
             devices.ItemsSource = deviceRows;
             places.ItemsSource = placeRows;
             for (int i = 1; i <= Players.Max; i++) placeRows.Add(new Row { Id = i.ToString(), Badge = "P" + i });
@@ -119,7 +121,7 @@ namespace Padoru
             live = new LiveReader(Window.Dispatcher, DrawPad);
             WhenPicked(tabs, item =>
             {
-                if (openDevice != null || isAdding) OpenPage(null);
+                if (openDevice != null || isAdding || isManaging) OpenPage(null);
                 ShowMenu(false);
             });
             WhenPicked(devices, item => OpenPage(((Row)item.Content).Id));
@@ -190,13 +192,16 @@ namespace Padoru
             Find<ScrollViewer>("AddPage").SizeChanged += delegate { Fit(); };
 
             Click("InstallDriver", engine.InstallDriver);
+            Click("AllowNetwork", () => AnswerNetwork(true));
+            Click("RefuseNetwork", () => AnswerNetwork(false));
+            Click("ManageNetworks", OpenNetworks);
             Click("Licence", () => ask.Tell(DriverInstaller.Licence));
             Click("OpenMenu", () => ShowMenu(true));
             Click("CloseMenu", () => ShowMenu(false));
             Click("AddPhone", () => OpenAdding(null));
             Click("StepAction", DoStep);
-            Click("PreviousStep", () => { if (arrived != null) OpenPage(null); else GoTo(step - 1); });
-            Click("NextStep", () => { if (arrived != null) Test(arrived); else GoTo(step + 1); });
+            Click("PreviousStep", () => { if (arrival.Connection != null) OpenPage(null); else GoTo(step - 1); });
+            Click("NextStep", () => { if (arrival.Connection != null) Test(arrival.Connection); else GoTo(step + 1); });
             Click("TurnOffCable", cable.TurnOff);
             Click("Back", GoBack);
             Click("ChangeConnection", () => { if (Opened() != null && PlaceOf(Opened()) != null) Test(PlaceOf(Opened()).Connection); });
@@ -232,8 +237,8 @@ namespace Padoru
                 if (hasStarted) return;
                 hasStarted = true;
                 // The first time takes much longer, which is seen less now than when the page opens.
-                pad.Show(XboxReport.Neutral, 0xFFFF);
-                pad.Show(XboxReport.Neutral, 0);
+                pad.Show(XboxReport.Neutral, Enumerable.Repeat(1, Presses.Count).ToArray());
+                pad.Show(XboxReport.Neutral, null);
                 FrameworkElement controllers = Find<FrameworkElement>("ControllersPage");
                 Visibility was = controllers.Visibility;
                 controllers.Opacity = 0;
@@ -326,19 +331,19 @@ namespace Padoru
         {
             public int Tab, Step;
             public string Device, GuideDevice;
-            public bool IsAdding;
+            public bool IsAdding, IsManaging;
             public Guide Guide;
             public Action Leave;
 
             public bool IsSame(View other)
             {
-                return Tab == other.Tab && Step == other.Step && Device == other.Device && IsAdding == other.IsAdding && Guide == other.Guide;
+                return Tab == other.Tab && Step == other.Step && Device == other.Device && IsAdding == other.IsAdding && IsManaging == other.IsManaging && Guide == other.Guide;
             }
         }
 
         void Remember()
         {
-            if (!isMoving) history.Visit(new View { Tab = Math.Max(0, tabs.SelectedIndex), Step = guide == null ? 0 : step, Device = openDevice, GuideDevice = guideDevice, IsAdding = isAdding, Guide = guide, Leave = leaveGuide });
+            if (!isMoving) history.Visit(new View { Tab = Math.Max(0, tabs.SelectedIndex), Step = guide == null ? 0 : step, Device = openDevice, GuideDevice = guideDevice, IsAdding = isAdding, IsManaging = isManaging, Guide = guide, Leave = leaveGuide });
         }
 
         /// <summary>Like in a browser, with the mouse's side buttons or Alt and an arrow.</summary>
@@ -355,6 +360,7 @@ namespace Padoru
             tabs.SelectedIndex = next.Tab;
             if (next.Guide != null) OpenGuide(next.Guide, next.Step, next.GuideDevice, next.Leave);
             else if (next.IsAdding) OpenAdding(null);
+            else if (next.IsManaging) OpenNetworks();
             else OpenPage(next.Device);
             isMoving = false;
         }
@@ -366,10 +372,20 @@ namespace Padoru
             else OpenPage(null);
         }
 
+        void OpenNetworks()
+        {
+            isManaging = true;
+            isAdding = false;
+            guide = null;
+            openDevice = null;
+            ShowPage(NetworksPage);
+        }
+
         /// <param name="device">The phone whose own page to open, or null for the page that's selected in the menu.</param>
         void OpenPage(string device)
         {
             isAdding = false;
+            isManaging = false;
             guide = null;
             openDevice = device;
             if (device == null) devices.SelectedIndex = -1;
@@ -380,6 +396,7 @@ namespace Padoru
         void OpenAdding(Guide next)
         {
             isAdding = true;
+            isManaging = false;
             openDevice = null;
             guide = next;
             ways.SelectedIndex = -1;
@@ -478,8 +495,7 @@ namespace Padoru
         {
             guideDevice = device;
             leaveGuide = leave;
-            before = engine.Active().Select(p => p.Connection).ToArray();
-            arrived = null;
+            arrival = new Arrival(next, engine.Active().Select(p => p.Connection).ToArray(), engine.Book.DeviceOf, () => clock.ElapsedMilliseconds);
             step = first;
             OpenAdding(next);
         }
@@ -488,9 +504,9 @@ namespace Padoru
         {
             for (int i = 0; i < pages.Length; i++) pages[i].Show(i == page);
             back.Show(page >= DevicePage);
-            AutomationProperties.SetName(back, guide == null ? "Back to devices" : leaveGuide == null ? "Back to the ways to connect" : "Back");
+            AutomationProperties.SetName(back, isManaging ? "Back to settings" : guide == null ? "Back to devices" : leaveGuide == null ? "Back to the ways to connect" : "Back");
             Find<Button>("AddPhone").Show(page == 0);
-            Find<TextBlock>("PageTitle").Text = guide != null ? guide.Name : new[] { "Devices", "Controllers", "Settings", "Help", "Log", "", "Add a phone" }[page];
+            Find<TextBlock>("PageTitle").Text = guide != null ? guide.Name : new[] { "Devices", "Controllers", "Settings", "Help", "Log", "", "Add a phone", "Networks" }[page];
             Find<Grid>("PickWay").Show(guide == null);
             Find<StackPanel>("GuidePart").Show(guide != null);
             picture.Show(guide == null ? null : guide.Steps[step].Picture);
@@ -527,8 +543,7 @@ namespace Padoru
         void ShowGuide()
         {
             if (guide == null) return;
-            string[] now = engine.Active().Select(p => p.Connection).ToArray();
-            if (arrived == null || !now.Contains(arrived)) arrived = guide.Arrived(before, now);
+            string arrived = arrival.Look(engine.Active().Select(p => p.Connection).ToArray());
             GuideStep shown = guide.Steps[step];
             bool isLast = step == guide.Steps.Length - 1, isDone = arrived != null, isCable = guide.Mode == ConnectionMode.WinUsb;
             Device device = isDone ? engine.Book.Find(arrived) : null;
@@ -537,7 +552,7 @@ namespace Padoru
             else picture.Show(shown.Picture);
             Find<TextBlock>("StepCount").Text = isDone ? "Done" : "Step " + (step + 1) + " of " + guide.Steps.Length;
             Find<TextBlock>("StepTitle").Text = isDone ? (device == null ? "The phone" : TitleOf(device)) + " is connected" : shown.Title;
-            Find<TextBlock>("StepText").Text = isDone ? "Games see an Xbox controller now." : shown.Text;
+            Find<TextBlock>("StepText").Text = isDone ? "Games see an XInput (Xbox) controller now." : shown.Text;
             Find<TextBlock>("StepProblem").Text = isDone ? "" : isCable && !Admin.IsAdmin && step == 1
                 ? "Padoru isn't running as administrator, so it can't use WinUSB. Close it, open it again and click Yes." : "";
             // What went wrong, or that it's busy, is only in the status.
@@ -546,7 +561,7 @@ namespace Padoru
             var action = Find<Button>("StepAction");
             action.Show(!isDone && shown.Action != GuideAction.None);
             action.Content = shown.Action == GuideAction.Bluetooth ? "Bluetooth settings" : "Set up WinUSB";
-            action.IsEnabled = !cable.IsBusy;
+            action.IsEnabled = !cable.IsBusy && (shown.Action != GuideAction.WinUsb || Admin.IsAdmin);
             next.Show(isDone || !isLast);
             next.Content = isDone ? "Test it" : "Next";
             if (isDone || shown.Action == GuideAction.None) next.SetResourceReference(FrameworkElement.StyleProperty, "MainButton");
@@ -581,15 +596,108 @@ namespace Padoru
             shownPlaces = Places.List(engine.Now(), engine.Others, engine.Book.DeviceOf);
             live.Follow(isSeen && pages[1].IsVisible && shownPlaces.Any(IsLive), shownPlaces.Where(p => p.Kind == PlaceKind.Other).Select(p => p.Number), IsBehindGame());
             // Setting it up needs the phone's answer, which only Padoru there can give.
+            engine.IsSettingUp = guide != null && guide.Mode == ConnectionMode.WinUsb; // First, as it remembers which phones are here already.
             engine.Book.MayReturn = guide != null;
-            engine.IsSettingUp = guide != null && guide.Mode == ConnectionMode.WinUsb;
             if (!isSeen) return;
             LookAtSetup();
+            ShowNetwork();
+            if (pages[NetworksPage].IsVisible) ShowNetworks();
             if (pages[0].IsVisible) ShowDevices();
             if (pages[1].IsVisible) ShowPlaces();
             if (pages[LogPage].IsVisible) ShowLog();
             if (pages[DevicePage].IsVisible) ShowDevice();
             if (pages[AddPage].IsVisible) ShowGuide();
+        }
+
+        /// <summary>Asks about a new network, and reminds of a refused one once the user wants Wi-Fi.</summary>
+        void ShowNetwork()
+        {
+            Device device = pages[1].IsVisible ? Playing() : pages[DevicePage].IsVisible ? Opened() : null;
+            Place place = device == null ? null : PlaceOf(device);
+            bool wantsWifi = guide != null && guide.Mode == ConnectionMode.WiFi || device != null && device.Modes.Mode == ConnectionMode.WiFi && (place == null || Wired.ConnectionOf(place.Connection) != "Wi-Fi");
+            asked = engine.NetworkBook.ToAsk(engine.Networks, wantsWifi);
+            Find<Border>("Network").Show(asked != null);
+            if (asked == null) return;
+            bool isNew = engine.NetworkBook.TrustOf(asked) == Trust.New;
+            string name = NameOf(asked);
+            SetText("NetworkTitle", isNew ? "Is " + name + " your own network?" : "Wi-Fi is off on " + (string.IsNullOrEmpty(asked.Name) ? "this network" : name));
+            SetText("NetworkText", isNew ? "Padoru stays quiet here until you answer, so phones can't find this PC over Wi-Fi yet. On a public or shared network, choose No and use Bluetooth or a cable."
+                : "You said that it isn't your own network. Bluetooth and the cable work.");
+            Find<Button>("AllowNetwork").Content = isNew ? "Yes" : "Use it";
+            Find<Button>("RefuseNetwork").Show(isNew);
+        }
+
+        /// <summary>Screen readers say it again whenever it's set.</summary>
+        void SetText(string name, string text)
+        {
+            var block = Find<TextBlock>(name);
+            if (block.Text != text) block.Text = text;
+        }
+
+        static string NameOf(NetworkFacts network) { return string.IsNullOrEmpty(network.Name) ? "this" : "\"" + network.Name + "\""; }
+
+        void AnswerNetwork(bool isOwn)
+        {
+            if (asked == null) return;
+            engine.NetworkBook.Answer(asked, isOwn);
+            Refresh();
+        }
+
+        /// <summary>A switch for each network. The one that this PC is on comes first, then those from before.</summary>
+        void ShowNetworks()
+        {
+            NetworkFacts[] here = engine.Networks.Where(n => new[] { Trust.New, Trust.Yes, Trust.No }.Contains(engine.NetworkBook.TrustOf(n))).GroupBy(n => n.Id).Select(g => g.First()).ToArray();
+            KnownNetwork[] known = engine.NetworkBook.Known;
+            var all = here.Select(n => new { n.Id, n.Name, IsHere = true, Known = known.FirstOrDefault(k => k.Id == n.Id) })
+                .Concat(known.Where(k => here.All(n => n.Id != k.Id)).Select(k => new { k.Id, k.Name, IsHere = false, Known = k })).ToArray();
+            string key = string.Join("\n", all.Select(n => n.Id + n.Name + n.IsHere + (n.Known == null ? "" : n.Known.IsAllowed.ToString())));
+            if (key == shownNetworks) return;
+            shownNetworks = key;
+            var list = Find<StackPanel>("NetworkList");
+            bool hadFocus = list.IsKeyboardFocusWithin;
+            list.Children.Clear();
+            foreach (var network in all) list.Children.Add(NetworkRow(network.Id, network.Name, network.IsHere, network.Known));
+            Find<TextBlock>("NoNetworks").Show(all.Length == 0);
+            if (hadFocus) back.Focus(); // What had it is gone.
+        }
+
+        /// <param name="known">Null if it was never added.</param>
+        FrameworkElement NetworkRow(string id, string name, bool isHere, KnownNetwork known)
+        {
+            string title = string.IsNullOrEmpty(name) ? "Network without a name" : name;
+            var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            texts.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap });
+            var note = new TextBlock { Text = known == null ? "This PC is on it now. Wi-Fi stays off here until you add it." : "This PC is on it now." };
+            note.SetResourceReference(FrameworkElement.StyleProperty, "Note");
+            if (isHere) texts.Children.Add(note);
+            var row = new DockPanel();
+            if (known == null)
+            {
+                var add = new Button { Content = "Add", Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                AutomationProperties.SetName(add, "Add " + title);
+                add.Click += delegate { engine.NetworkBook.Answer(id, name, true); Refresh(); };
+                DockPanel.SetDock(add, Dock.Right);
+                row.Children.Add(add);
+                row.Children.Add(texts);
+                row.Margin = new Thickness(12);
+            }
+            else
+            {
+                var remove = new Button { Content = "\uE74D", ToolTip = "Remove", Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
+                remove.SetResourceReference(FrameworkElement.StyleProperty, "IconButton");
+                AutomationProperties.SetName(remove, "Remove " + title);
+                remove.Click += delegate { engine.NetworkBook.Forget(id); Refresh(); };
+                DockPanel.SetDock(remove, Dock.Right);
+                row.Children.Add(remove);
+                var allows = new CheckBox { Content = texts, IsChecked = known.IsAllowed, BorderThickness = new Thickness(0) };
+                AutomationProperties.SetName(allows, "Use Wi-Fi on " + title);
+                allows.SetResourceReference(FrameworkElement.StyleProperty, "SettingSwitch");
+                allows.Click += delegate { engine.NetworkBook.Answer(id, name, allows.IsChecked == true); Refresh(); };
+                row.Children.Add(allows);
+            }
+            var line = new Border { Child = row, BorderThickness = new Thickness(0, 0, 0, 1) };
+            line.SetResourceReference(Border.BorderBrushProperty, "Line");
+            return line;
         }
 
         /// <summary>Asks Windows now and then which phones aren't set up for WinUSB. That can take long, so not here.</summary>
@@ -654,7 +762,7 @@ namespace Padoru
         static string StateOf(Device device, Place place)
         {
             return place != null ? Wired.ConnectionOf(place.Connection) + (device.Modes.Mode == ConnectionMode.Automatic ? ", chosen automatically" : "")
-                : device.Modes.Mode == ConnectionMode.Plain ? "Plain controller" : "Not connected";
+                : device.Modes.Mode == ConnectionMode.Plain ? "DirectInput" : "Not connected";
         }
 
         string AdviceFor(Device device, Place place)
@@ -676,7 +784,7 @@ namespace Padoru
             Find<TextBlock>("PageTitle").Text = TitleOf(device);
             Find<TextBlock>("DeviceState").Text = place != null ? "Connected as P" + place.Number + "." : StateOf(device, null) + ".";
             Find<TextBlock>("DeviceMode").Text = mode == ConnectionMode.Automatic ? "Switches automatically." : "Only uses " + CableSetup.NameOf(mode).Split(new[] { ", " }, StringSplitOptions.None)[1] + ".";
-            if (place == null) Find<TextBlock>("DeviceMode").Text += " To change that, tap the text at the top of Padoru on the phone.";
+            if (place == null) Find<TextBlock>("DeviceMode").Text += " To change that, tap the top of the screen in Padoru on the phone.";
             Find<TextBlock>("DeviceProblem").Text = AdviceFor(device, place) ?? "";
             Way[] all = Ways.Of(engine.IsPaired(device.Id), device.Bluetooth != null || engine.Book.WasOn(device.Id, Wired.BluetoothPrefix), device.Serial == null ? (bool?)null : !notSetUp.Contains(device.Id),
                 place == null ? null : place.Connection);
@@ -738,7 +846,7 @@ namespace Padoru
             Device playing = Playing();
             connection.IsEnabled = !cable.IsBusy;
             connection.Show(playing != null);
-            if (playing != null) connection.Show(playing.Modes.Mode, selected.Connection, playing.Modes.MayMoveUp, playing.Modes.MayMoveDown);
+            if (playing != null) connection.Show(playing.Modes.Mode, selected.Connection, playing.Modes.MayMoveUp, playing.Modes.MayMoveDown, !Admin.IsAdmin);
             ShowSwitching(playing == null ? null : Help.Switching(playing.Modes.Mode, selected.Connection, engine.IsPaired(playing.Id), !notSetUp.Contains(playing.Id)));
         }
 
@@ -865,14 +973,9 @@ namespace Padoru
                 placeRows[place.Number - 1].IsActive = place.Kind == PlaceKind.Other ? own != null && XboxReport.IsUsed(own) : engine.IsUsed(place.Number);
             }
             if (!IsLive(Selected())) return;
-            int seen;
-            byte[] state = engine.Look(places.SelectedIndex + 1, out seen);
-            if (state == null)
-            {
-                state = real[places.SelectedIndex]; // Not one of Padoru's.
-                seen = state == null ? 0 : XboxReport.ButtonsOf(state);
-            }
-            pad.Show(state ?? XboxReport.Neutral, seen);
+            int[] presses;
+            byte[] state = engine.Look(places.SelectedIndex + 1, out presses) ?? real[places.SelectedIndex]; // The second isn't one of Padoru's.
+            pad.Show(state ?? XboxReport.Neutral, presses);
         }
 
         void ShowLog()

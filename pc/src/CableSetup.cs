@@ -23,7 +23,7 @@ namespace Padoru
         const string Refused = "Nothing was changed, as Windows didn't get your permission. To try again, click Yes when Windows asks.";
 
         public static readonly string[] WiredNames = { "WinUSB (recommended)", "MIDI", "USB Tethering" };
-        public static readonly string[] WirelessNames = { "Wi-Fi", "Bluetooth (Xbox controller)", "Bluetooth (plain controller)" };
+        public static readonly string[] WirelessNames = { "Wi-Fi", "Bluetooth: XInput (Xbox)", "Bluetooth: DirectInput (Plain)" };
 
         readonly Engine engine;
         readonly IAsk ask;
@@ -162,7 +162,7 @@ namespace Padoru
             {
                 if (device == null ? engine.Active().Any(p => p.Connection.StartsWith(Wired.UsbPrefix)) : IsConnected(device, Wired.UsbPrefix))
                 {
-                    ask.Tell("The phone on the cable is already set up. To add another one, plug it in first.");
+                    ask.Tell("Every phone on the cable is already set up. Open Padoru on the one that you want to add, or plug it in first.");
                     return;
                 }
                 bool isTethering = UsbSetup.TetheringPhones().Any(s => serial == null || s == serial);

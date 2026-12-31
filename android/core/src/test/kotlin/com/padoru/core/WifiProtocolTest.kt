@@ -64,6 +64,19 @@ class WifiProtocolTest {
         assertNull(read(packet.dropLast(2)))
     }
 
+    @Test fun `reads the player number, signed`() {
+        val packet = "506164010c11121314151617182122232425262728020100000280ffa1b8fa654416eaab"
+        val message = read(packet) as Message.Feedback
+        assertEquals(Feedback(2, 128, 255), message.feedback)
+        assertEquals(258, message.counter)
+        assertArrayEquals("2122232425262728".hexToBytes(), message.session)
+        assertTrue(message.isSignedWith(key))
+        assertFalse(message.isSignedWith(ByteArray(32)))
+        assertFalse((read(packet.replace("0280ff", "0380ff")) as Message.Feedback).isSignedWith(key))
+        assertNull(read(packet.dropLast(2)))
+        assertNull(read(packet.replace("0280ff", "0980ff")))
+    }
+
     @Test fun `refuses an invalid public key`() {
         assertNull(PHONE.agree(ByteArray(64) { 1 }, "1112131415161718", "0102030405060708"))
     }

@@ -12,6 +12,9 @@ namespace Padoru
 
             var data = new[] { @"USB\MS_COMP_MTP", @"USB\Class_ff&SubClass_ff&Prot_00" };
             check("the accessory's data", true, UsbSetup.IsAccessoryData(@"USB\VID_18D1&PID_2D01&MI_00\7&1&0&0000", data));
+            // What phones say about themselves over USB.
+            foreach (string[] said in new[] { new[] { "OPPO A96", "OPPO A96" }, new[] { "SAMSUNG_Android", "SAMSUNG Android" }, new[] { " Pixel 9 ", "Pixel 9" }, new[] { "Android", null }, new[] { "MTP", null }, new[] { "", null } })
+                check("the phone's name from \"" + said[0] + "\"", said[1], UsbSetup.NameFrom(said[0]));
             check("not its debugging", false, UsbSetup.IsAccessoryData(@"USB\VID_18D1&PID_2D01&MI_01\7&1&0&0001",
                 new[] { @"USB\MS_COMP_WINUSB", @"USB\Class_ff&SubClass_42&Prot_01" }));
             check("not the whole phone", false, UsbSetup.IsAccessoryData(@"USB\VID_18D1&PID_2D01\ABC", new[] { @"USB\COMPOSITE" }));

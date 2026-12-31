@@ -82,6 +82,19 @@ namespace Padoru
             }
         }
 
+        /// <summary>The user is adding a phone, which can be any that's plugged in. They all get one more try.</summary>
+        public void LookAgain()
+        {
+            lock (reached) resting.Clear();
+        }
+
+        /// <summary>Whether a phone that came in MIDI mode should use WinUSB instead. When automatic, MIDI is fine as it is.</summary>
+        /// <param name="isNew">Whether the user is adding this phone for WinUSB now. Some phones go to MIDI by themselves after it.</param>
+        public static bool MayTakeMidi(ConnectionMode mode, bool isNew)
+        {
+            return mode == ConnectionMode.WinUsb || isNew && mode == ConnectionMode.Automatic;
+        }
+
         public bool MayInvite(string serial, ConnectionMode mode, bool isElsewhere)
         {
             lock (reached)

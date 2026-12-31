@@ -12,6 +12,8 @@ package com.padoru.core
  * gets that but still can't reach the phone, it restarts accessory mode, because some phones stop receiving after the app
  * was closed and opened again.
  *
+ * The PC also says which player this phone is. See [Feedback]. Versions before 1.4 ignore that.
+ *
  * Before the PC lets go of the cable for good, it says what the user wants to use it for next. Only the user can choose that
  * on the phone, but the app can open the right place.
  *
@@ -32,6 +34,8 @@ object CableProtocol {
     /** Means nothing, as it can wait on the cable for a long time. */
     val PING = header(11)
 
+    private val FEEDBACK = header(12)
+
     /** Android holds up to 4 messages that the PC hasn't read, so once this many are sent, it's reading. */
     const val PINGS = 5
 
@@ -47,6 +51,9 @@ object CableProtocol {
 
     /** Tells the PC the phone's, from [ModeSync.encode]. */
     fun mode(state: ByteArray, phoneId: String): ByteArray = MODE + state + phoneId.hexToBytes()
+
+    /** What the PC says about this phone's virtual controller, or null if this doesn't say that. */
+    fun feedback(buffer: ByteArray, length: Int): Feedback? = body(FEEDBACK, Feedback.SIZE, buffer, length)?.let(Feedback::decode)
 
     private fun header(type: Int) = byteArrayOf('P'.code.toByte(), 'a'.code.toByte(), 'd'.code.toByte(), 1, type.toByte())
 

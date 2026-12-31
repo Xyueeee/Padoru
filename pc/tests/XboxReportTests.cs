@@ -53,6 +53,8 @@ namespace Padoru
             DeviceBookTests.Run(Check);
             ControllersTests.Run(Check);
             PlayersTests.Run(Check);
+            FlashTests.Run(Check);
+            FeedbackTests.Run(Check);
             DriverInstallerTests.Run(Check);
             UsbPhonesTests.Run(Check);
             CableUseTests.Run(Check);
@@ -69,10 +71,12 @@ namespace Padoru
             FocusKeeperTests.Run(Check);
             PhonePadTests.Run(Check);
             BluetoothPhonesTests.Run(Check);
+            HidingTests.Run(Check);
             AdoptionsTests.Run(Check);
             PlacesTests.Run(Check);
             GuidesTests.Run(Check);
             SettingsTests.Run(Check);
+            NetworkBookTests.Run(Check);
             SafeFileTests.Run(Check);
 
             Console.WriteLine(failures == 0 ? "All passed" : failures + " failed");

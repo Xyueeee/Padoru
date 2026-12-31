@@ -120,5 +120,11 @@ class ConnectionChooser {
             Mode.WIFI -> if (isOnCable) 0 else 1
             else -> 0
         }
+
+        /**
+         * Whether it matters that the PC doesn't know this phone any more. Also in the cable's own modes, as the PC leaves the
+         * cable of a removed phone alone, so only pairing again can bring that back.
+         */
+        fun hearsUnpaired(mode: Mode, isOnCable: Boolean) = rank(mode, isOnCable, isCableAllowed = true) > 0 || mode == Mode.WINUSB || mode == Mode.MIDI
     }
 }

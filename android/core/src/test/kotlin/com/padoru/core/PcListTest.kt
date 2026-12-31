@@ -1,6 +1,8 @@
 package com.padoru.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PcListTest {
@@ -31,5 +33,21 @@ class PcListTest {
             assertEquals("picked", PcList.inCharge(mode, null, "picked"))
             assertEquals(null, PcList.inCharge(mode, null, null))
         }
+    }
+
+    @Test fun `unpairing a PC also lets go of it over Bluetooth`() {
+        assertTrue(PcList.isUnpairedToo("DESKTOP-ABC", isPicked = true, bluetoothName = "DESKTOP-ABC"))
+        assertTrue("cut by Windows", PcList.isUnpairedToo("A-VERY-LONG-NAM", isPicked = false, bluetoothName = "A-VERY-LONG-NAME-PC"))
+        assertFalse("another PC", PcList.isUnpairedToo("DESKTOP-ABC", isPicked = true, bluetoothName = "LAPTOP"))
+        assertTrue("Bluetooth is off, so only the choice tells", PcList.isUnpairedToo("DESKTOP-ABC", isPicked = true, bluetoothName = null))
+        assertFalse(PcList.isUnpairedToo("DESKTOP-ABC", isPicked = false, bluetoothName = null))
+        assertTrue("its name was never known", PcList.isUnpairedToo("", isPicked = true, bluetoothName = "DESKTOP-ABC"))
+    }
+
+    @Test fun `choosing a PC that only has Bluetooth means to use that`() {
+        assertFalse(PcList.isGuess(Mode.AUTOMATIC, hasWifi = false))
+        assertTrue("Wi-Fi goes first", PcList.isGuess(Mode.AUTOMATIC, hasWifi = true))
+        // As before in every other mode.
+        for (mode in Mode.entries - Mode.AUTOMATIC) for (hasWifi in listOf(true, false)) assertEquals("$mode", !mode.isBluetooth, PcList.isGuess(mode, hasWifi))
     }
 }

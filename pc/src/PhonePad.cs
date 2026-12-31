@@ -41,17 +41,20 @@ namespace Padoru
     {
         const string ProductName = "Padoru";
         const int ReportSize = 14;
-        const byte GamepadReportId = 1, PrivateReportId = 2;
+        const byte GamepadReportId = 1, PrivateReportId = 2, LeavesBit = 0x10;
         const int PrivateUsagePage = 0xFF00;
         public const int ClaimMs = 1000;
         const int LastMs = 300;
+        // A phone in use repeats itself every 100 ms. When it leaves, Windows says for about as long that it's still there.
+        const int FreshMs = 15, QuietMs = 250, LeftMs = 400;
 
         readonly FileStream stream;
         readonly byte[] buffer = new byte[ReportSize];
-        readonly Stopwatch sinceClaim = new Stopwatch();
+        readonly Stopwatch sinceClaim = new Stopwatch(), sinceHeard = new Stopwatch();
         IAsyncResult pending, claim;
         bool isClaimDue = true;
         byte claimed = 1;
+        bool isLeaving; // It said so itself, from v1.4 on.
 
         public bool IsPrivate { get; private set; }
 
@@ -60,6 +63,15 @@ namespace Padoru
 
         /// <summary>Set this to ask the phone to use the private channel. Until then, this only listens.</summary>
         public bool IsPicked;
+
+        /// <summary>
+        /// Whether the phone is connected. Nothing is written to one that left: Windows would keep calling it to deliver that,
+        /// and refuse it for a minute or more if it calls by itself at the same time.
+        /// </summary>
+        public Func<bool> IsThere = () => true;
+
+        /// <summary>Whether the phone said that it leaves and then went quiet. In use, it repeats itself more often than this.</summary>
+        public bool HasLeft { get { return isLeaving && sinceHeard.ElapsedMilliseconds >= LeftMs; } }
 
         public byte? Message { get; set; }
 
@@ -103,19 +115,43 @@ namespace Padoru
         {
             bool isPrivate;
             string address;
+            if (!IsPhone(path, out isPrivate, out address)) return null;
+            SafeFileHandle handle = Devices.Open(path, isPrivate ? Devices.ReadWrite : Devices.Read, Devices.Overlapped);
+            return handle.IsInvalid ? null : new PhonePad(handle, isPrivate) { Address = address, IsThere = () => IsConnected(address) };
+        }
+
+        /// <summary>The Bluetooth address of the phone on this path, or null if it isn't one running Padoru or Windows doesn't say.</summary>
+        public static string AddressOf(string path)
+        {
+            bool isPrivate;
+            string address;
+            return IsPhone(path, out isPrivate, out address) ? address : null;
+        }
+
+        static bool IsPhone(string path, out bool isPrivate, out string address)
+        {
+            isPrivate = false;
+            address = null;
             // Every phone model has its own hardware id, so go by the name Padoru gives itself.
-            // Asking for no access first avoids disturbing keyboards and mice while looking.
+            // Asking for no access avoids disturbing keyboards and mice while looking.
             using (SafeFileHandle query = Devices.Open(path, 0, 0))
             {
                 var name = new StringBuilder(127);
-                if (query.IsInvalid || !HidD_GetProductString(query, name, name.Capacity * 2)) return null;
-                if (name.ToString() != ProductName) return null;
+                if (query.IsInvalid || !HidD_GetProductString(query, name, name.Capacity * 2)) return false;
+                if (name.ToString() != ProductName) return false;
                 isPrivate = UsagePage(query) == PrivateUsagePage;
                 var serial = new StringBuilder(127);
-                address = HidD_GetSerialNumberString(query, serial, serial.Capacity * 2) && IsAddress(serial.ToString()) ? serial.ToString().ToLowerInvariant() : null;
+                if (HidD_GetSerialNumberString(query, serial, serial.Capacity * 2) && IsAddress(serial.ToString())) address = serial.ToString().ToLowerInvariant();
+                return true;
             }
-            SafeFileHandle handle = Devices.Open(path, isPrivate ? Devices.ReadWrite : Devices.Read, Devices.Overlapped);
-            return handle.IsInvalid ? null : new PhonePad(handle, isPrivate) { Address = address };
+        }
+
+        /// <summary>Also true if Windows can't tell. Only asks Windows, not the phone, and takes about 1 ms.</summary>
+        public static bool IsConnected(string address)
+        {
+            if (address == null) return true;
+            var phone = new BluetoothDevice { Size = Marshal.SizeOf(typeof(BluetoothDevice)), Address = Convert.ToUInt64(address, 16) };
+            return BluetoothGetDeviceInfo(IntPtr.Zero, ref phone) != 0 || phone.IsConnected;
         }
 
         public static bool IsAddress(string text)
@@ -165,7 +201,10 @@ namespace Padoru
 
         byte[] ReadReport(int timeoutMs)
         {
-            if (IsPrivate && IsPicked && Message != null)
+            // Not while it could be leaving. See IsThere.
+            long quietMs = sinceHeard.ElapsedMilliseconds;
+            bool maySay = IsPrivate && IsPicked && (!sinceHeard.IsRunning || quietMs <= FreshMs || quietMs >= QuietMs);
+            if (maySay && Message != null)
             {
                 if (Say(Message.Value))
                 {
@@ -173,13 +212,15 @@ namespace Padoru
                     isClaimDue = true;
                 }
             }
-            else if (IsPrivate && IsPicked && MayClaim && (isClaimDue || sinceClaim.ElapsedMilliseconds >= ClaimMs)) isClaimDue = !Say(Claim);
+            else if (maySay && MayClaim && (isClaimDue || sinceClaim.ElapsedMilliseconds >= ClaimMs)) isClaimDue = !Say(Claim);
             if (pending == null) pending = stream.BeginRead(buffer, 0, buffer.Length, null, null);
             if (!pending.AsyncWaitHandle.WaitOne(timeoutMs)) return null;
             IAsyncResult done = pending;
             pending = null;
             if (stream.EndRead(done) == 0) throw new IOException("The phone disconnected.");
+            sinceHeard.Restart();
             var report = (byte[])buffer.Clone();
+            if (IsPrivate && ModeSync.IdentityOf(report) == null) isLeaving = (report[3] & LeavesBit) != 0; // Its id is in the same place.
             if (IsPrivate && report[0] == PrivateReportId) report[0] = GamepadReportId; // They only differ in that.
             return report;
         }
@@ -196,7 +237,7 @@ namespace Padoru
             catch (OperationCanceledException) { }
         }
 
-        /// <summary>Returns false if the last one is still on its way.</summary>
+        /// <summary>Returns false if the last one is still on its way, or the phone left.</summary>
         bool Say(byte message)
         {
             sinceClaim.Restart();
@@ -207,6 +248,7 @@ namespace Padoru
                 claim = null; // First, as it can only be ended once, even if this or the next one fails.
                 stream.EndWrite(done);
             }
+            if (isLeaving || !IsThere()) return false;
             claim = stream.BeginWrite(new[] { PrivateReportId, message }, 0, 2, null, null);
             return true;
         }
@@ -223,6 +265,18 @@ namespace Padoru
             public ushort Usage, UsagePage;
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct BluetoothDevice
+        {
+            public int Size;
+            public ulong Address;
+            public uint Class;
+            [MarshalAs(UnmanagedType.Bool)] public bool IsConnected, IsRemembered, IsAuthenticated;
+            public long LastSeen1, LastSeen2, LastUsed1, LastUsed2;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 248)] public string Name;
+        }
+
+        [DllImport("bthprops.cpl", CharSet = CharSet.Unicode)] static extern int BluetoothGetDeviceInfo(IntPtr radio, ref BluetoothDevice device);
         [DllImport("hid.dll")] static extern void HidD_GetHidGuid(out Guid guid);
         [DllImport("hid.dll")] static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr data);
         [DllImport("hid.dll")] static extern bool HidD_FreePreparsedData(IntPtr data);

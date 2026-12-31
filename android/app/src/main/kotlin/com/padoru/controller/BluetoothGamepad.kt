@@ -13,11 +13,13 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.padoru.core.Feedback
 import com.padoru.core.GamepadState
 import com.padoru.core.GamepadTransport
 import com.padoru.core.HidGamepad
 import com.padoru.core.Mode
 import com.padoru.core.ModeSync
+import com.padoru.core.Redial
 import com.padoru.core.ReportPacer
 
 /**
@@ -36,6 +38,9 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
 
     /** Called on the main thread if the PC has no place for this phone, and whether that's because all are taken. */
     var onReplaced: ((ModeSync.Leave) -> Unit)? = null
+
+    /** Called on the main thread when the PC says something new about this phone's virtual controller. */
+    var onFeedback: ((Feedback) -> Unit)? = null
 
     sealed interface Status {
         data object BluetoothOff : Status
@@ -72,10 +77,14 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
     /** When Padoru.exe last asked for input on its private channel, or null. See [HidGamepad]. */
     private var claimedMs: Long? = null
     private var reportId = HidGamepad.REPORT_ID
+    private var feedback = Feedback.NONE
 
     /** False while waiting for a new PC, as calling the old one gets in the way of being found. */
     private var mayReconnect = true
-    private var attempts = 0
+
+    /** See [HidGamepad.encodeForPcApp]. */
+    private var mayLeave = false
+    private val redial = Redial()
 
     /** Leaves out things like earbuds. */
     val pairedComputers: List<BluetoothDevice>
@@ -96,6 +105,10 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
     /** Whether there's a PC that should answer without the user doing anything. */
     val isSetUp: Boolean
         get() = lastPc != null && !prefs.getBoolean(IS_GUESS, false)
+
+    /** The same as far as it's known while Bluetooth is off or not allowed. */
+    val isRemembered: Boolean
+        get() = prefs.contains(LAST_HOST) && !prefs.getBoolean(IS_GUESS, false)
 
     override fun start() {
         worker.post {
@@ -135,16 +148,34 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
     }
 
     /**
+     * Call this as soon as the app may be leaving the screen, and when it's back. [stop] is too late to tell the PC, as Android
+     * has taken the gamepad role away by then.
+     */
+    fun mayLeave(may: Boolean) {
+        worker.post { sayMayLeave(may) }
+    }
+
+    private val stays = Runnable { sayMayLeave(false) }
+
+    private fun sayMayLeave(may: Boolean) {
+        worker.removeCallbacks(stays)
+        if (mayLeave == may) return
+        mayLeave = may
+        host?.let { hid?.sendReport(it, HidGamepad.PC_APP_REPORT_ID, encode(HidGamepad.PC_APP_REPORT_ID, GamepadState())) }
+        if (may) worker.postDelayed(stays, LEAVING_MS)
+    }
+
+    /**
      * Connects now, or once it's started.
      *
      * @param isGuess Whether the user never said that this PC can be used over Bluetooth.
      */
     fun pick(device: BluetoothDevice, isGuess: Boolean) {
         if (isGuess && lastPc == device) return
-        prefs.edit().putString(LAST_HOST, device.address).putBoolean(IS_GUESS, isGuess).apply()
+        prefs.edit().putString(LAST_HOST, device.address).putBoolean(IS_GUESS, isGuess).remove(UNWANTED_HOST).apply()
         worker.post {
             mayReconnect = true
-            attempts = 0
+            redial.reset()
             if (host == device) reportConnected(device)
             else if (session?.isReady == true) call(device)
         }
@@ -160,8 +191,18 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
         }
     }
 
+    /** The user unpaired the last PC here. Windows calls by itself, so [forgetPc] alone would have it back at once. */
+    fun refusePc() {
+        prefs.edit().putString(UNWANTED_HOST, prefs.getString(LAST_HOST, null)).apply()
+        forgetPc()
+    }
+
+    /** The user wants to connect over Bluetooth again, whichever PC it is. */
+    fun acceptAll() = prefs.edit().remove(UNWANTED_HOST).apply()
+
     /** Leaves the last PC alone until there's a new connection. */
     fun waitForNewPc() {
+        acceptAll()
         worker.post {
             mayReconnect = false
             worker.removeCallbacks(reconnect)
@@ -177,16 +218,16 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
     private fun call(device: BluetoothDevice) {
         val hid = hid ?: return
         host?.takeIf { it != device }?.let { hid.disconnect(it) }
+        redial.called()
         if (hid.connect(device)) report(Status.Connecting(device.name)) else notConnected()
     }
 
-    /** Keeps trying, less and less often, as the PC may be asleep or out of range. */
     private fun notConnected() {
+        val waitMs = redial.failed() ?: return
         val pc = lastPc
         report(if (mayReconnect && pc != null) Status.Unreachable(pc.name) else Status.Ready)
         worker.removeCallbacks(reconnect)
-        if (mayReconnect) worker.postDelayed(reconnect, (RECONNECT_MS shl attempts).coerceAtMost(MAX_RECONNECT_MS))
-        attempts = (attempts + 1).coerceAtMost(3)
+        if (mayReconnect) worker.postDelayed(reconnect, waitMs)
     }
 
     private val flushRunnable = Runnable { flush() }
@@ -219,7 +260,7 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
     }
 
     private fun encode(id: Int, state: GamepadState) =
-        if (id == HidGamepad.PC_APP_REPORT_ID) HidGamepad.encodeForPcApp(state, modes.mode, modes.isNew) else HidGamepad.encode(state)
+        if (id == HidGamepad.PC_APP_REPORT_ID) HidGamepad.encodeForPcApp(state, modes.mode, modes.isNew, mayLeave) else HidGamepad.encode(state)
 
     private fun reportConnected(device: BluetoothDevice) =
         report(Status.Connected(device.name, isXbox = reportId == HidGamepad.PC_APP_REPORT_ID))
@@ -230,14 +271,19 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
         worker.removeCallbacks(flushRunnable)
         worker.removeCallbacks(reconnect)
         mayReconnect = true
-        attempts = 0
+        redial.reset()
         hid?.let { hid ->
             host?.let {
-                hid.sendReport(it, reportId, encode(reportId, GamepadState()))
+                if (reportId != HidGamepad.PC_APP_REPORT_ID) hid.sendReport(it, reportId, encode(reportId, GamepadState()))
+                mayLeave = true
+                hid.sendReport(it, HidGamepad.PC_APP_REPORT_ID, encode(HidGamepad.PC_APP_REPORT_ID, GamepadState()))
+                SystemClock.sleep(GOODBYE_MS)
                 hid.disconnect(it)
             }
         }
         old.stop()
+        worker.removeCallbacks(stays)
+        mayLeave = false
         hid = null
         host = null
         latest = GamepadState()
@@ -391,8 +437,15 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
         override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
             Log.i(TAG, "connection state=$state current=$isCurrent")
             if (!isCurrent) return
+            if (state != BluetoothProfile.STATE_DISCONNECTED && host != device && device.address == prefs.getString(UNWANTED_HOST, null)) {
+                if (state == BluetoothProfile.STATE_CONNECTED) hid?.disconnect(device)
+                return
+            }
             when (state) {
-                BluetoothProfile.STATE_CONNECTING -> report(Status.Connecting(device.name))
+                BluetoothProfile.STATE_CONNECTING -> {
+                    redial.called() // The PC can call too.
+                    report(Status.Connecting(device.name))
+                }
                 BluetoothProfile.STATE_CONNECTED -> {
                     val old = host
                     if (old != null && old != device) { // Only one PC at a time: the one that the user picked.
@@ -402,10 +455,11 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
                     }
                     host = device
                     mayReconnect = true
-                    attempts = 0
+                    redial.reset()
                     worker.removeCallbacks(reconnect)
                     pacer = newPacer()
                     claimedMs = null
+                    feedback = Feedback.NONE
                     reportId = HidGamepad.REPORT_ID
                     prefs.edit().putString(LAST_HOST, device.address).remove(IS_GUESS).apply()
                     reportConnected(device)
@@ -414,6 +468,7 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     // Ignore the old PC dropping off after switching to another one.
                     if (host != null && host != device) return
+                    if (host != null) redial.called()
                     host = null
                     notConnected()
                 }
@@ -455,9 +510,14 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
                     return
                 }
             }
+            Feedback.decode(data.last(), feedback)?.let { new -> // Doesn't say whether the PC app is there.
+                feedback = new
+                main.post { onFeedback?.invoke(new) }
+                return
+            }
             val told = ModeSync.decode(data.last())
             val moves = ModeSync.movesOf(data.last())
-            if (moves != null) modes.wantsBack = false
+            if (moves != null) modes.takenBack()
             moves?.let(modes::hear)
             if (told != null) modes.hear(told)
             else claimedMs = if (moves != null || data.last().toInt() == 1) SystemClock.uptimeMillis() else null
@@ -478,12 +538,15 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
         const val REPEAT_MS = 100L
         /** The PC app repeats itself every second. */
         const val CLAIM_MS = 3_000L
+        /** For what the PC app said just before it heard the goodbye. Windows would call back to deliver it. */
+        const val GOODBYE_MS = 60L
+        /** If the app is still there after this, it stays, such as below a permission request. Well within [CLAIM_MS]. */
+        const val LEAVING_MS = 1_000L
         const val REGISTER_TIMEOUT_MS = 20_000L
         const val SERVICE_TIMEOUT_MS = 5_000L
-        const val RECONNECT_MS = 3_000L
-        const val MAX_RECONNECT_MS = 20_000L
         const val LAST_HOST = "last_host"
         const val IS_GUESS = "is_guess"
+        const val UNWANTED_HOST = "unwanted_host"
         val SDP = BluetoothHidDeviceAppSdpSettings(
             "Padoru",
             "Phone gamepad",

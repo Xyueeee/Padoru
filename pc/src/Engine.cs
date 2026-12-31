@@ -28,6 +28,7 @@ namespace Padoru
     sealed class Engine
     {
         const int RetryMs = 50, TendMs = 250, PlacesMs = 5000, MaxTries = 8, StopMs = 3000;
+        const int NamesMs = 5000;
         const string NoId = "0000000000000000"; // Only Wi-Fi needs a real one.
         public const string AllTaken = "All 4 places are taken, so another phone was refused. Windows allows 4 controllers, external ones included. Remove one first.";
         const string GaveUp = "Another controller joined, so the last phone gave up its place. Windows allows 4 controllers, external ones included.";
@@ -43,7 +44,12 @@ namespace Padoru
         volatile Pairings pairings;
         volatile WifiHost host;
         volatile WifiLink wifi;
+
+        /// <summary>On which networks this PC may show up.</summary>
+        public readonly NetworkBook NetworkBook = new NetworkBook(Padoru.NetworkBook.DefaultPath);
         volatile UsbPhones usb;
+        volatile bool isSettingUp;
+        volatile string[] here = new string[0]; // The phones from when the user started that, by id.
         volatile BluetoothPhones bluetooth;
         volatile Func<string, bool> held; // Tells which phones the cable is being set up for, by serial number. Null if none.
         volatile Exception failure; // Of something that all phones need.
@@ -52,6 +58,7 @@ namespace Padoru
         volatile List<Controller> others = new List<Controller>();
         readonly Dictionary<string, Controller> known = new Dictionary<string, Controller>(); // By path. Only used by the keeper, like the next one.
         long placesMs;
+        long namedMs;
 
         public readonly DeviceBook Book = new DeviceBook(DeviceBook.DefaultPath, ModeSync.Load());
 
@@ -77,7 +84,27 @@ namespace Padoru
         public bool IsChangingCable { get { return held != null; } }
 
         /// <summary>Whether the user is setting up a cable now, which needs an answer from Padoru on the phone.</summary>
-        public volatile bool IsSettingUp;
+        public bool IsSettingUp
+        {
+            get { return isSettingUp; }
+            set
+            {
+                UsbPhones current = usb;
+                if (value && !isSettingUp)
+                {
+                    here = Book.Devices.Select(d => d.Id).ToArray();
+                    if (current != null) current.LookAgain();
+                }
+                isSettingUp = value;
+            }
+        }
+
+        /// <summary>Whether the phone with this serial number was added since <see cref="IsSettingUp"/>.</summary>
+        bool IsNew(string serial)
+        {
+            string[] before = here;
+            return IsSettingUp && serial != "" && Book.Devices.Any(d => d.Serial == serial && !before.Contains(d.Id));
+        }
 
         /// <summary>Controllers that aren't from this app. Replaced, never changed.</summary>
         public List<Controller> Others { get { return others; } }
@@ -118,11 +145,11 @@ namespace Padoru
         }
 
         /// <summary>See <see cref="Players.Look"/>.</summary>
-        public byte[] Look(int place, out int seen)
+        public byte[] Look(int place, out int[] presses)
         {
             Players current = players;
-            seen = 0;
-            return current == null ? null : current.Look(place, out seen);
+            presses = null;
+            return current == null ? null : current.Look(place, out presses);
         }
 
         /// <summary>See <see cref="Players.IsUsed"/>.</summary>
@@ -192,13 +219,13 @@ namespace Padoru
                 }
                 catch (DriverMissingException)
                 {
-                    SetStatus("Padoru needs the ViGEmBus driver to act as an Xbox controller.\nYou only install it once.");
+                    SetStatus("Padoru needs the ViGEmBus driver to act as an XInput (Xbox) controller.\nYou only install it once.");
                     needsDriver = true;
                     return;
                 }
                 catch (Exception e)
                 {
-                    SetStatus("The virtual Xbox controller isn't working. Trying again...\n" + e.Message);
+                    SetStatus("The virtual XInput controller isn't working. Trying again...\n" + e.Message);
                 }
                 Pause(30);
             }
@@ -212,7 +239,7 @@ namespace Padoru
         void Play()
         {
             failure = null;
-            if (KeepsOne()) SetStatus("Starting the virtual Xbox controller...");
+            if (KeepsOne()) SetStatus("Starting the virtual XInput controller...");
             using (var over = new ManualResetEvent(false))
             using (var current = new Players(() => new VirtualXbox(() => closing || over.WaitOne(0)), CountOthers, Book.DeviceOf, Describe,
                 () => clock.ElapsedMilliseconds, KeepsOne, Book.RankOf))
@@ -305,14 +332,17 @@ namespace Padoru
                 current.Report(phone, input, isTaken);
             };
             Func<string, bool> isRefused = phone => current.RefusalOf(phone) != Refusal.None;
+            bool lacksAdmin = !Admin.IsAdmin; // Can't change while this runs.
+            Func<string, Feedback> feedback = phone => new Feedback(current.PlaceOf(phone), lacksAdmin: lacksAdmin);
             Book.IsReplaced = isRefused;
             Book.IsPlaying = id => current.Now().Any(p => p.Connection != null && Book.DeviceOf(p.Connection) == id);
             described = null;
             Describe();
-            using (wifi = StartWifi(report))
-            using (bluetooth = new BluetoothPhones(Book, report, isRefused))
-            using (var midi = new MidiPhones(pairings == null ? NoId : pairings.PcId, Book, report, IsMidiHeld))
-            using (usb = new UsbPhones(pairings == null ? NoId : pairings.PcId, Book, report, watcher.Tell, IsOffCable, handover, s => IsSettingUp || Book.Devices.Any(d => d.Serial == s && d.OpensApp), s => s != "" && Book.Devices.Any(d => d.Serial == s && HasOtherWay(d)), Strangers))
+            using (wifi = StartWifi(report, feedback))
+            using (new BluetoothEntries(a => IsOnBluetooth(b => b.IsTalking(a)), WorksAlone, a => IsOnBluetooth(b => b.HasLeft(a))))
+            using (bluetooth = new BluetoothPhones(Book, report, isRefused, feedback))
+            using (var midi = new MidiPhones(pairings == null ? NoId : pairings.PcId, Book, report, IsMidiHeld, feedback))
+            using (usb = new UsbPhones(pairings == null ? NoId : pairings.PcId, Book, report, watcher.Tell, IsOffCable, handover, s => IsSettingUp || Book.Devices.Any(d => d.Serial == s && d.OpensApp), s => s != "" && Book.Devices.Any(d => d.Serial == s && HasOtherWay(d)), IsNew, Strangers, feedback))
             {
                 usb.Hold(held);
                 while (!closing)
@@ -324,6 +354,19 @@ namespace Padoru
                     Pause(10);
                 }
             }
+        }
+
+        bool IsOnBluetooth(Func<BluetoothPhones, bool> what)
+        {
+            BluetoothPhones phones = bluetooth;
+            return phones != null && what(phones);
+        }
+
+        /// <summary>Whether games use the phone with this Bluetooth address by itself. So does one that was never used with this app.</summary>
+        bool WorksAlone(string address)
+        {
+            ConnectionMode? mode = Book.ModeOnBluetooth(Wired.BluetoothPrefix + address);
+            return mode == null || mode == ConnectionMode.Plain;
         }
 
         /// <summary>Whether this phone is connected in another way than its cable, by its serial number.</summary>
@@ -351,7 +394,11 @@ namespace Padoru
         /// <summary>Phones on the cable don't say what they're called, but Windows may know.</summary>
         void NamePhones()
         {
-            foreach (Device device in Book.Devices.Where(d => d.Name == null && d.Serial != null)) Book.Add(device.Id, UsbSetup.NameOf(device.Serial) ?? DeviceBook.Unnamed);
+            // While a phone uses WinUSB, Windows doesn't say its name, so this looks again later. Not all the time, as that takes long.
+            bool isDue = clock.ElapsedMilliseconds - namedMs >= NamesMs;
+            if (isDue) namedMs = clock.ElapsedMilliseconds;
+            foreach (Device device in Book.Devices.Where(d => d.Serial != null && (d.Name == null || isDue && d.Name == DeviceBook.Unnamed)))
+                Book.Add(device.Id, UsbSetup.NameOf(device.Serial) ?? DeviceBook.Unnamed);
         }
 
         /// <summary>Whether something else needs this phone, which is in MIDI mode.</summary>
@@ -426,8 +473,18 @@ namespace Padoru
             if (!closing) post(() => { if (!closing) action(); });
         }
 
+        /// <summary>The networks that this PC is on.</summary>
+        public NetworkFacts[] Networks
+        {
+            get
+            {
+                WifiLink link = wifi;
+                return link == null ? new NetworkFacts[0] : link.Networks;
+            }
+        }
+
         /// <summary>Returns null if Wi-Fi isn't possible, so that the others still work.</summary>
-        WifiLink StartWifi(Action<string, byte[]> report)
+        WifiLink StartWifi(Action<string, byte[]> report, Func<string, Feedback> feedback)
         {
             try
             {
@@ -441,7 +498,7 @@ namespace Padoru
                 {
                     if (questions.Remove(id)) ask.StopAskingCode();
                 });
-                return new WifiLink(pairings.PcId, host, report, Book.StateFor);
+                return new WifiLink(pairings.PcId, host, NetworkBook, report, Book.StateFor, feedback);
             }
             catch (Exception e)
             {
@@ -521,7 +578,7 @@ namespace Padoru
             string question = "Remove \"" + NameOf(device) + "\"?\n\n" + "It stays away on every connection until you connect it again from the phone." + (isPaired ? " Over Wi-Fi, it has to pair again." : "");
             if (!ask.Confirm(question, "Remove")) return false;
             foreach (string merged in device.Merged) Unpair(merged);
-            if (isPaired && IsPaired(device.Id)) host.Unpair(device.Id);
+            if (isPaired && IsPaired(device.Id)) host.Unpair(device.Id, ModeSync.RemovedState);
             Forget(device.Id, true);
             return true;
         }

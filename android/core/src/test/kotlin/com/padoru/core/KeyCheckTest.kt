@@ -47,4 +47,26 @@ class KeyCheckTest {
         assertFalse(check.isWrong)
         assertEquals(listOf(true, false), listOf(true, false).map { check.saysKey(it, mayPair = true) })
     }
+
+    @Test
+    fun `an answer only counts once this attempt asked for it`() {
+        val check = KeyCheck()
+        assertFalse(check.mayAnswer)
+        check.asked()
+        assertTrue(check.mayAnswer)
+        check.reset() // A new attempt, while an answer to the last one can still be on its way.
+        assertFalse(check.mayAnswer)
+        check.asked()
+        assertTrue(check.mayAnswer)
+    }
+
+    @Test
+    fun `what was found out before the user tried again doesn't count`() {
+        val tries = Tries()
+        val first = tries.current
+        assertTrue(tries.isCurrent(first))
+        val second = tries.next()
+        assertFalse(tries.isCurrent(first))
+        assertTrue(tries.isCurrent(second))
+    }
 }

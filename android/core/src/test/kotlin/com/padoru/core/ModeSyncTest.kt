@@ -35,13 +35,30 @@ class ModeSyncTest {
         assertEquals(ModeSync.Leave.FULL, ModeSync.decode(byteArrayOf(0, 2, 3))!!.leave)
         assertNull(ModeSync.decode(byteArrayOf(0, 0, 2))!!.leave)
         val phone = phone(Mode.AUTOMATIC, false)
-        assertEquals(2, phone.kind.toInt())
+        assertEquals(0x22, phone.kind.toInt())
         phone.wantsBack = true
-        assertEquals(0x12, phone.encode().last().toInt())
+        assertEquals(0x32, phone.encode().last().toInt())
         phone.hear(ModeSync.decode(byteArrayOf(6, 0, 0))!!)
         assertEquals("the PC only asks who this is", true, phone.wantsBack)
         phone.hear(ModeSync.decode(byteArrayOf(0, 0, 0))!!)
         assertEquals("the PC took it back", false, phone.wantsBack)
+    }
+
+    @Test fun `remembers that the PC removed it, until the PC takes it back`() {
+        val saved = mutableListOf<Mode?>()
+        val phone = phone(Mode.AUTOMATIC, false)
+        phone.saveRemoved = { saved += it }
+        phone.removedFrom = Mode.WINUSB
+        phone.hear(ModeSync.decode(byteArrayOf(6, 0, 0))!!)
+        assertEquals("the PC only asks who this is", Mode.WINUSB, phone.removedFrom)
+        phone.wantsBack = true
+        phone.takenBack()
+        assertEquals(null, phone.removedFrom)
+        assertEquals(false, phone.wantsBack)
+        phone.removedFrom = Mode.WIFI
+        phone.hear(ModeSync.decode(byteArrayOf(0, 0, 0))!!)
+        phone.hear(ModeSync.decode(byteArrayOf(0, 0, 0))!!)
+        assertEquals("only saved when it changes", listOf(Mode.WINUSB, null, Mode.WIFI, null), saved)
     }
 
     @Test fun `hears that over Bluetooth too`() {
@@ -107,9 +124,9 @@ class ModeSyncTest {
 
     @Test fun `says whether it is a tablet`() {
         val phone = phone(Mode.WIFI, false)
-        assertEquals("040002", phone.encode().toHex())
+        assertEquals("040022", phone.encode().toHex())
         phone.isTablet = { true }
-        assertEquals("040001", phone.encode().toHex())
+        assertEquals("040021", phone.encode().toHex())
     }
 
     @Test fun `knows why it has to leave`() {
@@ -122,7 +139,7 @@ class ModeSyncTest {
         assertEquals(ModeSync.State(Mode.TETHERING, true, true), ModeSync.decode(byteArrayOf(3, 1, 2)))
         assertEquals(ModeSync.State(Mode.WIFI, false, false, isReplaced = true), ModeSync.decode(byteArrayOf(4, 0, 3)))
         assertNull(ModeSync.decode(ModeSync.BLUETOOTH_REPLACED))
-        assertEquals("060102", phone(Mode.PLAIN, true).encode().toHex())
+        assertEquals("060122", phone(Mode.PLAIN, true).encode().toHex())
         assertNull(ModeSync.decode(byteArrayOf(7, 0, 0)))
         assertNull(ModeSync.decode(byteArrayOf(-1, 0, 0)))
         assertNull(ModeSync.decode(byteArrayOf(1, 0)))

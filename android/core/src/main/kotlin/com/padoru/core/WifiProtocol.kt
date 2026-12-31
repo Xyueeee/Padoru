@@ -21,6 +21,8 @@ import javax.crypto.spec.SecretKeySpec
  *
  * Both sides also say how the user wants to connect, signed too. See [ModeSync].
  *
+ * The PC also says which player this phone is, signed and counted like the mode. See [Feedback]. Versions before 1.4 ignore that.
+ *
  * To unpair, a connected phone sends a signed unpair. A PC that unpaired a phone just treats it as a new one.
  */
 object WifiProtocol {
@@ -34,7 +36,8 @@ object WifiProtocol {
     private const val INPUT = 5
     private const val REVEAL = 6
     private const val UNPAIR = 7
-    private const val MODE = 9 // 8 is only for the cable.
+    private const val MODE = 9 // 8, 10 and 11 are only for the cable.
+    private const val FEEDBACK = 12
 
     private const val HEADER_SIZE = 5
     private const val ID_SIZE = 8
@@ -57,14 +60,17 @@ object WifiProtocol {
         }
 
         /** @property counter Goes up with every one, so that old ones can't be played back. */
-        class Mode(
-            override val pcId: String, val session: ByteArray, val counter: Int, val state: ModeSync.State, private val packet: ByteArray,
-        ) : Message {
+        sealed class Signed(override val pcId: String, val session: ByteArray, val counter: Int, private val packet: ByteArray) : Message {
             fun isSignedWith(key: ByteArray): Boolean {
                 val end = packet.size - SIGNATURE_SIZE
                 return MessageDigest.isEqual(signature(packet.copyOf(end), key), packet.copyOfRange(end, packet.size))
             }
         }
+
+        class Mode(pcId: String, session: ByteArray, counter: Int, val state: ModeSync.State, packet: ByteArray) : Signed(pcId, session, counter, packet)
+
+        class Feedback(pcId: String, session: ByteArray, counter: Int, val feedback: com.padoru.core.Feedback, packet: ByteArray) :
+            Signed(pcId, session, counter, packet)
     }
 
     /** Returns null for anything that isn't a message from Padoru.exe. */
@@ -79,12 +85,14 @@ object WifiProtocol {
             WELCOME ->
                 if (length != body + ID_SIZE + SIGNATURE_SIZE) null
                 else Message.Welcome(pcId, packet.copyOfRange(body, body + ID_SIZE), packet)
-            MODE -> {
-                val state = body + ID_SIZE + COUNTER_SIZE
-                if (length != state + ModeSync.SIZE + SIGNATURE_SIZE) return null
+            MODE, FEEDBACK -> {
+                val start = body + ID_SIZE + COUNTER_SIZE
+                if (length < start + SIGNATURE_SIZE) return null
+                val session = packet.copyOfRange(body, body + ID_SIZE)
                 val counter = ByteBuffer.wrap(packet, body + ID_SIZE, COUNTER_SIZE).order(ByteOrder.LITTLE_ENDIAN).getInt()
-                ModeSync.decode(packet.copyOfRange(state, state + ModeSync.SIZE))
-                    ?.let { Message.Mode(pcId, packet.copyOfRange(body, body + ID_SIZE), counter, it, packet) }
+                val said = packet.copyOfRange(start, length - SIGNATURE_SIZE)
+                if (packet[HEADER_SIZE - 1].toInt() == MODE) ModeSync.decode(said)?.let { Message.Mode(pcId, session, counter, it, packet) }
+                else Feedback.decode(said)?.let { Message.Feedback(pcId, session, counter, it, packet) }
             }
             else -> null
         }

@@ -11,14 +11,14 @@ class PadLayoutTest {
     @Test fun `every input has exactly one control`() {
         val expected = Button.entries.map { Action.Press(it) } + Action.DirectionPad +
             listOf(true, false).flatMap { listOf(Action.Stick(it), Action.Trigger(it)) }
-        val actual = PadLayout.create(0f, 0f, 1920f, 1080f).controls.map { it.action }
+        val actual = Presets.STANDARD.layout(0f, 0f, 1920f, 1080f).controls.map { it.action }
         assertEquals(expected.size, actual.size)
         assertEquals(expected.toSet(), actual.toSet())
     }
 
     @Test fun `controls stay on screen without overlapping`() {
         for ((w, h) in screens) {
-            val controls = PadLayout.create(0f, 0f, w, h).controls
+            val controls = Presets.STANDARD.layout(0f, 0f, w, h).controls
             assertTrue(controls.isNotEmpty())
             for (c in controls) {
                 assertTrue("$c off $w x $h", c.cx - c.halfWidth >= 0 && c.cx + c.halfWidth <= w)
@@ -34,26 +34,26 @@ class PadLayoutTest {
     }
 
     @Test fun `touching the middle of a control hits it`() {
-        val layout = PadLayout.create(0f, 0f, 2400f, 1080f)
+        val layout = Presets.STANDARD.layout(0f, 0f, 2400f, 1080f)
         assertTrue(layout.controls.isNotEmpty())
         for (c in layout.controls) assertEquals(c, layout.hit(c.cx, c.cy))
     }
 
     @Test fun `a near miss still counts`() {
-        val layout = PadLayout.create(0f, 0f, 2400f, 1080f)
+        val layout = Presets.STANDARD.layout(0f, 0f, 2400f, 1080f)
         val a = layout.controls.first { it.action == Action.Press(Button.A) }
         assertEquals(a, layout.hit(a.cx, a.cy + a.halfHeight * 1.15f))
     }
 
     @Test fun `empty space hits nothing`() {
-        val layout = PadLayout.create(0f, 0f, 2400f, 1080f)
+        val layout = Presets.STANDARD.layout(0f, 0f, 2400f, 1080f)
         assertTrue(layout.controls.isNotEmpty())
         assertNull(layout.hit(1200f, 1000f))
     }
 
     @Test fun `layout moves clear of a camera cutout`() {
-        val plain = PadLayout.create(0f, 0f, 2000f, 1000f).controls
-        val inset = PadLayout.create(100f, 0f, 2000f, 1000f).controls
+        val plain = Presets.STANDARD.layout(0f, 0f, 2000f, 1000f).controls
+        val inset = Presets.STANDARD.layout(100f, 0f, 2000f, 1000f).controls
         assertTrue(plain.isNotEmpty())
         assertEquals(plain.map { it.cx + 100f }, inset.map { it.cx })
     }

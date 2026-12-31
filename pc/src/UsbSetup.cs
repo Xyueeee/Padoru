@@ -153,10 +153,52 @@ namespace Padoru
             return Serial(IdOf(path)) ?? "";
         }
 
-        /// <summary>What Windows calls the phone with this serial number, or null.</summary>
+        static readonly ConcurrentDictionary<string, string> names = new ConcurrentDictionary<string, string>(); // By serial number.
+
+        /// <summary>
+        /// What Windows calls the phone with this serial number, or null. It only knows while the phone shows its files, so not while
+        /// WinUSB is used. This remembers it for then.
+        /// </summary>
         public static string NameOf(string serial)
         {
-            return All(false, true).Where(d => d.Class == PortableClass && d.Name != "" && Serial(d.Id) == serial).Select(d => d.Name).FirstOrDefault();
+            string name = All(false, true).Where(d => d.Class == PortableClass && d.Name != "" && Serial(d.Id) == serial).Select(d => d.Name).FirstOrDefault();
+            if (name != null) names[serial] = name;
+            else if (!names.TryGetValue(serial, out name)) name = All(false).Where(d => IsWhole(d.Id, serial)).Select(d => NameFrom(ProductOf(d.Id))).FirstOrDefault(n => n != null);
+            return name;
+        }
+
+        /// <summary>Whether this is the phone itself, in any of its modes, and not a part of it.</summary>
+        static bool IsWhole(string id, string serial)
+        {
+            return id.EndsWith("\\" + serial, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>A name to show from what a phone calls itself over USB, or null if that says nothing.</summary>
+        public static string NameFrom(string product)
+        {
+            string name = product.Replace('_', ' ').Trim();
+            return name == "" || new[] { "Android", "MTP", "ADB Interface", "MIDI" }.Contains(name, StringComparer.OrdinalIgnoreCase) ? null : name;
+        }
+
+        /// <summary>What a device calls itself over USB, whatever its driver is called. Empty if Windows doesn't know.</summary>
+        static string ProductOf(string id)
+        {
+            IntPtr devices;
+            DeviceInfo device;
+            try
+            {
+                Open(id, out devices, out device);
+            }
+            catch (Win32Exception) { return ""; } // Just removed.
+            try
+            {
+                PropertyKey key = Product;
+                var buffer = new byte[512];
+                int type, size;
+                return SetupDiGetDeviceProperty(devices, ref device, ref key, out type, buffer, buffer.Length, out size, 0)
+                    ? Encoding.Unicode.GetString(buffer, 0, size).TrimEnd('\0') : "";
+            }
+            finally { SetupDiDestroyDeviceInfoList(devices); }
         }
 
         /// <summary>Whether the user switched the phone with this serial number, connected or not.</summary>
@@ -644,9 +686,17 @@ namespace Padoru
         const int Present = 2, AllClasses = 4;
         const int KindProperty = 0, HardwareProperty = 1, CompatibleProperty = 2, ClassProperty = 8, FlagsProperty = 10, NameProperty = 12;
         const int Reinstall = 0x20;
+        static readonly PropertyKey Product = new PropertyKey { Group = new Guid("540B947E-8B40-45BC-A8A2-6A0B894CBDA2"), Id = 4 };
         const uint CyclePort = 0x220444;
         static readonly Guid Hub = new Guid("F18A0E88-C30C-11D0-8815-00A0C906BED8");
         const int OnlyThisFile = 0x10000, AllowExcluded = 0x800, ByClass = 1;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct PropertyKey
+        {
+            public Guid Group;
+            public int Id;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         struct DeviceInfo
@@ -689,6 +739,9 @@ namespace Padoru
         [DllImport("setupapi.dll", CharSet = CharSet.Unicode)]
         static extern bool SetupDiGetDeviceRegistryProperty(IntPtr devices, ref DeviceInfo device, int property, IntPtr type,
             byte[] buffer, int size, out int required);
+        [DllImport("setupapi.dll", EntryPoint = "SetupDiGetDevicePropertyW", SetLastError = true)]
+        static extern bool SetupDiGetDeviceProperty(IntPtr devices, ref DeviceInfo device, ref PropertyKey key, out int type,
+            byte[] buffer, int size, out int required, int flags);
         [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool SetupDiSetDeviceRegistryProperty(IntPtr devices, ref DeviceInfo device, int property, string value, int size);
         [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]

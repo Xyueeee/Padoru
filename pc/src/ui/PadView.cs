@@ -12,7 +12,7 @@ namespace Padoru
     /// <summary>A drawing of a controller that shows what games see right now, and the exact value of everything on it.</summary>
     sealed class PadView
     {
-        const int StickReach = 14, ShownMs = 120, ValueMs = 33; // A quick tap is hard to see otherwise, and nobody reads numbers faster.
+        const int StickReach = 14, ValueMs = 33; // Nobody reads numbers faster.
         const double KeyWidth = 44, WidestKey = 72, KeyGap = 8, KeyHeight = 32, AxisReach = 72, WideFrom = 560;
 
         // By their names in a report, and what to call them. View, Menu and the middle one have no letters on a controller.
@@ -35,7 +35,7 @@ namespace Padoru
 
         readonly Dictionary<Shape, int> buttons = new Dictionary<Shape, int>();
         readonly Dictionary<TextBlock, int> labels = new Dictionary<TextBlock, int>();
-        readonly Dictionary<int, long> until = new Dictionary<int, long>(); // How long to show each button at least.
+        readonly Flashes flashes = new Flashes();
         readonly List<Key> keys = new List<Key>();
         readonly TranslateTransform[] sticks = { new TranslateTransform(), new TranslateTransform() };
         readonly TranslateTransform[] dots = { new TranslateTransform(), new TranslateTransform() };
@@ -130,11 +130,11 @@ namespace Padoru
             foreach (Key key in keys) key.Level = null;
         }
 
-        /// <param name="seen">The buttons that were pressed since the last call.</param>
-        public void Show(byte[] state, int seen)
+        /// <param name="presses">What was pressed since the last call, see <see cref="Presses"/>. Null if nobody counted.</param>
+        public void Show(byte[] state, int[] presses)
         {
-            foreach (int button in buttons.Values.Where(b => (seen & b) != 0)) until[button] = clock() + ShownMs;
-            int now = XboxReport.ButtonsOf(state) | until.Where(u => clock() < u.Value).Sum(u => u.Key);
+            state = flashes.Show(state, presses, clock());
+            int now = XboxReport.ButtonsOf(state);
             bool isTimeForText = clock() - written >= ValueMs;
             if (now == lit && drawn != null && state.SequenceEqual(drawn) && !(isBehind && isTimeForText)) return;
             drawn = state;
@@ -148,8 +148,6 @@ namespace Padoru
             }
             foreach (var label in labels.Where(l => ((now ^ lit) & l.Value) != 0)) label.Key.SetResourceReference(TextBlock.ForegroundProperty, (now & label.Value) != 0 ? "Back" : "Text");
             lit = now;
-            var held = (byte[])state.Clone();
-            BitConverter.GetBytes((ushort)now).CopyTo(held, 0);
             for (int i = 0; i < 2; i++)
             {
                 int[] stick = XboxReport.Stick(state, i == 1);
@@ -167,7 +165,7 @@ namespace Padoru
                 FillUp(triggers[i], XboxReport.Level(state, i == 0 ? "LT" : "RT"));
                 if (isTimeForText) percents[i].Text = XboxReport.Trigger(state, i == 1) + " %";
             }
-            foreach (Key key in keys) Show(key, XboxReport.Level(held, key.Name), isTimeForText);
+            foreach (Key key in keys) Show(key, XboxReport.Level(state, key.Name), isTimeForText);
         }
 
         /// <summary>Fills it from the bottom, by cutting off the rest.</summary>

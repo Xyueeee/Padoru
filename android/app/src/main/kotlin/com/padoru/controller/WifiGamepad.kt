@@ -11,15 +11,20 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import com.padoru.core.ConnectionChooser
+import com.padoru.core.Feedback
 import com.padoru.core.GamepadState
 import com.padoru.core.GamepadTransport
 import com.padoru.core.KeyCheck
 import com.padoru.core.Mode
 import com.padoru.core.ModeSync
+import com.padoru.core.NetworkBook
+import com.padoru.core.NetworkBook.Trust
 import com.padoru.core.Networks
 import com.padoru.core.PairingKey
 import com.padoru.core.ReportPacer
 import com.padoru.core.Secrets
+import com.padoru.core.Tries
+import com.padoru.core.Ways
 import com.padoru.core.WifiProtocol
 import com.padoru.core.WifiProtocol.Message
 import com.padoru.core.hexToBytes
@@ -41,6 +46,8 @@ import kotlin.concurrent.thread
  *
  * Listens for PCs whenever it's started, but only connects to the one picked with [select]. That also lets the two agree
  * on a new mode while the input goes another way.
+ *
+ * On a network that the user didn't allow, it only listens. See [NetworkBook].
  */
 class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransport {
 
@@ -68,7 +75,13 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
     /** Called on the main thread if the PC has no place for this phone, while it was sending input. Says whether all are taken. */
     var onReplaced: ((ModeSync.Leave) -> Unit)? = null
 
-    private class Seen(val pc: Pc, val atMs: Long)
+    /** Called on the main thread when the PC says something new about this phone's virtual controller. */
+    var onFeedback: ((Feedback) -> Unit)? = null
+
+    /** Called on the main thread when [isOnNewNetwork] or what the user said about the network changed. */
+    var onNetwork: (() -> Unit)? = null
+
+    private class Seen(val pc: Pc, val atMs: Long, val from: SocketAddress)
 
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("wifi", Context.MODE_PRIVATE)
@@ -109,6 +122,14 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
     var isLinked = false
         private set
 
+    /** Whether the phone shares its network over the cable, whatever the PC does with that. */
+    val isSharing: Boolean
+        get() = try {
+            NetworkInterface.getNetworkInterfaces().asSequence().any { CABLE_NETWORK.containsMatchIn(it.name) && it.isUp && it.interfaceAddresses.isNotEmpty() }
+        } catch (e: IOException) {
+            false
+        }
+
     /** PCs running Padoru right now. */
     val nearby: List<Pc>
         get() = seen.values.filter { now() - it.atMs < SEEN_MS }.map { it.pc }.sortedBy { it.name }
@@ -117,6 +138,24 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
     val paired: List<Pc>
         get() = prefs.all.keys.filter { it.startsWith(KEY) }.map { it.removePrefix(KEY) }
             .map { Pc(it, prefs.getString(NAME + it, null).orEmpty()) }.sortedBy { it.name }
+
+    private val networks = PhoneNetworks(appContext) { worker.post(::networksChanged) }
+
+    /** Only touched on the worker thread. */
+    private val book = NetworkBook(prefs.getString(NETWORKS, null).orEmpty()) { prefs.edit().putString(NETWORKS, it).apply() }
+
+    /** Whether the picked PC is there, but only on a network that the user has to be asked about. */
+    @Volatile
+    var isOnNewNetwork = false
+        private set
+
+    /** What the user said about the network that this phone is on. Null if nothing yet, or if there's none. */
+    @Volatile
+    var isNetworkAllowed: Boolean? = null
+        private set
+
+    /** Whether this phone is on a network that PCs can be on. */
+    val hasNetwork: Boolean get() = networks.all.any { it.isLocal && it.print != null }
 
     /** Whether a session that works may move to the cable, which can interrupt a game for a moment. */
     @Volatile
@@ -127,6 +166,8 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
     private var mayPickByItself = true
 
     // Only touched on the worker thread.
+    private var newMs = -SEEN_MS
+    private var allowedMs = -SEEN_MS
     private var socket: DatagramSocket? = null
     private var session: ByteArray? = null
         set(value) {
@@ -147,6 +188,9 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
     /** Whether the PC takes input over the cable, as far as it said. */
     private var isCableAllowed = true
     private var isInUse = false
+
+    /** See [look]. */
+    private var onlyLooks = false
     private var isChosen = false
     private var inCharge: String? = null
     private var askingSinceMs: Long? = null
@@ -157,30 +201,48 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
 
     /** Only after the user picks a PC, so nothing on the network can replace a saved key by itself. */
     private var mayPair = false
+
+    /** Whether that's also for a mode that doesn't use Wi-Fi, as the user asked for it. */
+    private var isPairingForCable = false
     private var pairingKey = PairingKey()
     private var pcPublic: ByteArray? = null
     private var offered: Secrets? = null
     private val keyCheck = KeyCheck()
+    private val ways = Ways()
+    private val tries = Tries()
+    private var tryNumber = tries.current
 
-    override fun start() {
+    override fun start() = start(onlyLooks = false)
+
+    /** Only finds out which PCs are there, without contacting any. For while the PC doesn't want this phone. [start] ends it. */
+    fun look() = start(onlyLooks = true)
+
+    private fun start(onlyLooks: Boolean) {
         worker.post {
-            if (socket != null) return@post
-            val new = try {
-                DatagramSocket(null).apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress(WifiProtocol.PORT))
-                }
-            } catch (e: IOException) {
-                Log.w(TAG, "can't listen for PCs", e)
-                return@post
-            }
-            socket = new
+            val isStarted = socket != null && !this.onlyLooks
+            this.onlyLooks = onlyLooks
+            if (socket == null && !listen() || isStarted || onlyLooks) return@post
             mayPair = KeyCheck.mayGoOn(mayPair, hasCode = offered != null, hasKey = target?.let { keyFor(it.id) } != null)
             allowPairing()
-            broadcasts?.acquire()
             stayAwake()
-            thread(name = "padoru-wifi-receive") { receive(new) }
         }
+    }
+
+    private fun listen(): Boolean {
+        val new = try {
+            DatagramSocket(null).apply {
+                reuseAddress = true
+                bind(InetSocketAddress(WifiProtocol.PORT))
+            }
+        } catch (e: IOException) {
+            Log.w(TAG, "can't listen for PCs", e)
+            return false
+        }
+        socket = new
+        broadcasts?.acquire()
+        networks.start()
+        thread(name = "padoru-wifi-receive") { receive(new) }
+        return true
     }
 
     override fun stop() {
@@ -189,6 +251,8 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
             socket?.close()
             socket = null
             seen.clear()
+            networks.stop()
+            networksChanged()
             if (broadcasts?.isHeld == true) broadcasts.release()
             if (awake?.isHeld == true) awake.release()
         }
@@ -248,14 +312,23 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
         }
     }
 
-    fun select(pc: Pc) {
+    /**
+     * @param isForCable Whether to pair even if the chosen mode doesn't use Wi-Fi, see [ConnectionChooser.hearsUnpaired].
+     * @param isUsersChoice Whether the user picked it, which also allows the network that it's on.
+     */
+    fun select(pc: Pc, isForCable: Boolean = false, isUsersChoice: Boolean = false) {
         mayPickByItself = true
         target = pc
         prefs.edit().putString(TARGET_ID, pc.id).putString(TARGET_NAME, pc.name).apply()
+        val number = tries.next()
         worker.post {
+            tryNumber = number
             leave()
+            val from = seen[pc.id]?.takeIf { isUsersChoice && now() - it.atMs < SEEN_MS }?.from
+            if (from != null && !trustOf(from).mayTalk) linkOf(from)?.let { answer(listOf(it), true) }
             isCableAllowed = true
             resetPairing(allow = true)
+            isPairingForCable = isForCable
         }
     }
 
@@ -277,6 +350,75 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
             mayPickByItself = false
             forgetTarget()
         }
+    }
+
+    /** The user said whether to use Wi-Fi on the network that this phone is on. */
+    fun allowNetwork(isAllowed: Boolean) {
+        worker.post {
+            val here = networks.all.filter { it.isLocal && it.print != null }
+            // Usually there's only one. With more, it's about the ones that were asked about.
+            val asked = if (isOnNewNetwork) here.filter { trustOf(it) == Trust.NEW } else here
+            if (!isAllowed && session != null && !isTethered) { // First, as nothing goes out after that.
+                leave()
+                report(Status.Searching)
+            }
+            answer(asked, isAllowed)
+        }
+    }
+
+    private fun answer(links: List<PhoneNetworks.Link>, isAllowed: Boolean) {
+        for (link in links) link.print?.let { book.answer(link.name, it, isAllowed) }
+        Log.i(TAG, "network allowed=$isAllowed, ${links.size} of them")
+        networksChanged()
+    }
+
+    private fun networksChanged() {
+        trusts.clear()
+        newMs = -SEEN_MS
+        allowedMs = -SEEN_MS
+        val answers = networks.all.filter { it.isLocal }.map(::trustOf)
+        val before = isNetworkAllowed
+        isNetworkAllowed = if (Trust.YES in answers) true else if (answers.isNotEmpty() && answers.all { it == Trust.NO }) false else null
+        checkNew()
+        if (isNetworkAllowed != before) main.post { onNetwork?.invoke() }
+    }
+
+    private fun checkNew() {
+        val isNew = now() - newMs < SEEN_MS && now() - allowedMs >= SEEN_MS
+        if (isNew == isOnNewNetwork) return
+        isOnNewNetwork = isNew
+        main.post { onNetwork?.invoke() }
+    }
+
+    // Looking it up for every message would hold up the input. Only touched on the worker thread.
+    private val trusts = HashMap<InetAddress, Trust>()
+    private var trustsMs = 0L
+
+    /** Whether to send to this address, or listen to it. */
+    private fun trustOf(other: SocketAddress): Trust {
+        val address = (other as? InetSocketAddress)?.address ?: return Trust.UNSURE
+        if (now() - trustsMs >= CABLE_MS) {
+            trusts.clear()
+            trustsMs = now()
+        }
+        return trusts.getOrPut(address) {
+            if (isOnCable(other)) return@getOrPut Trust.OWN
+            val adapter = adapterTo(address) ?: return@getOrPut Trust.UNSURE
+            networks.all.find { it.adapter == adapter }?.let(::trustOf) ?: book.judge(adapter, null, now())
+        }
+    }
+
+    private fun trustOf(link: PhoneNetworks.Link) = link.print?.let { book.judge(link.name, it, now()) } ?: Trust.UNSURE
+
+    private fun linkOf(other: SocketAddress) =
+        (other as? InetSocketAddress)?.address?.let(::adapterTo)?.let { adapter -> networks.all.find { it.adapter == adapter } }
+
+    /** The adapter that this address is reached through. */
+    private fun adapterTo(address: InetAddress): String? = try {
+        NetworkInterface.getNetworkInterfaces().asSequence()
+            .find { it.interfaceAddresses.any { own -> Networks.isSame(own.address.address, address.address, own.networkPrefixLength.toInt()) } }?.name
+    } catch (e: IOException) { // It just went away.
+        null
     }
 
     /** Leaves the picked PC. It stays paired. */
@@ -306,18 +448,26 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
         if (message is Message.Beacon) {
             seen.values.removeAll { now() - it.atMs >= SEEN_MS }
             // The limit keeps a flood of made-up PCs from filling the memory.
-            if (seen.size < MAX_SEEN || seen.containsKey(message.pcId)) seen[message.pcId] = Seen(Pc(message.pcId, message.name), now())
+            if (seen.size < MAX_SEEN || seen.containsKey(message.pcId)) seen[message.pcId] = Seen(Pc(message.pcId, message.name), now(), from)
         }
+        if (onlyLooks) return
         val isOnCable = isOnCable(from)
         if (message is Message.Beacon && mayPickByItself && ConnectionChooser.shouldPick(message.pcId, target?.id, modes.mode, isOnCable, keyFor(message.pcId) != null)) {
             Log.i(TAG, "picked the PC on the cable")
             switchTo(Pc(message.pcId, message.name)) // Not saved, so what the user picked before is used again next time.
         }
         if (message.pcId != target?.id) return
+        val trust = trustOf(from)
+        if (message is Message.Beacon) {
+            if (trust == Trust.NEW) newMs = now() else if (trust.mayTalk) allowedMs = now()
+            checkNew()
+        }
+        if (!trust.mayTalk) return // Whatever it is, even if it claims to be this phone's PC.
         // What it would be if the PC allows it. If it doesn't, it still has to hear that it should.
         val mayUse = ConnectionChooser.rank(modes.mode, isOnCable, isCableAllowed = true) > 0
         when (message) {
-            is Message.Beacon ->
+            is Message.Beacon -> {
+                ways.heard(isOnCable, now())
                 if (session != null) {
                     // The PC accepts a session from any address, so it carries on there.
                     if (rank(isOnCable) > rank(isTethered) && (mayMove || rank(isTethered) == 0)) {
@@ -331,11 +481,13 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
                     val hasKey = keyFor(message.pcId) != null
                     if ((hasKey || mayUse) && (inCharge == null || inCharge == message.pcId)) {
                         ask(mayUse)
+                        keyCheck.asked()
                         transmit(WifiProtocol.join(phoneId, keyCheck.saysKey(hasKey, mayPair), pairingKey.commitment, phoneName()), from)
                     }
                 }
+            }
             is Message.PcKey ->
-                if (session == null && mayUse) {
+                if (session == null && keyCheck.mayAnswer && if (mayPair) mayAnswer(from) || isPairingForCable else hearsUnpaired(from)) {
                     // The PC started over, so the code on the screen is no use any more, and [ask] gives up on it.
                     if (mayPair && pcPublic != null && !message.public.contentEquals(pcPublic)) return
                     askingSinceMs = null
@@ -344,8 +496,13 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
                 }
             is Message.Welcome -> welcome(message, from)
             is Message.Mode -> hear(message)
+            is Message.Feedback -> if (isGenuine(message)) main.post { onFeedback?.invoke(message.feedback) }
         }
     }
+
+    private fun mayAnswer(from: SocketAddress) = ways.mayUse(modes.mode, isOnCable(from), now())
+
+    private fun hearsUnpaired(from: SocketAddress) = mayAnswer(from) || ConnectionChooser.hearsUnpaired(modes.mode, isOnCable(from))
 
     /** Notices if the PC never answers, which guest networks and VPNs can cause. */
     private fun ask(mayUse: Boolean) {
@@ -355,13 +512,19 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
         val since = askingSinceMs ?: now.also { askingSinceMs = it }
         if (now - since < UNANSWERED_MS) return
         if (offered != null) resetPairing(allow = false) // The PC's user said no, or it started over. The user can try again.
-        if (mayUse) report(Status.Unanswered)
+        if (mayUse || isPairingForCable) report(Status.Unanswered)
+    }
+
+    /** Whether it's from the PC that this is connected to, and new. */
+    private fun isGenuine(message: Message.Signed): Boolean {
+        if (!message.session.contentEquals(session) || Integer.compareUnsigned(message.counter, heardCounter) <= 0) return false
+        if (!message.isSignedWith(sessionKey)) return false
+        heardCounter = message.counter
+        return true
     }
 
     private fun hear(message: Message.Mode) {
-        if (!message.session.contentEquals(session) || Integer.compareUnsigned(message.counter, heardCounter) <= 0) return
-        if (!message.isSignedWith(sessionKey)) return
-        heardCounter = message.counter
+        if (!isGenuine(message)) return
         hearsModes = true
         val leave = message.state.leave
         if (leave != null) { // Only counts for what's in use, as the user may have moved on meanwhile.
@@ -408,7 +571,7 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
             keyCheck.heardStrange()
             if (!keyCheck.isWrong) return
             askingSinceMs = null // It does answer.
-            if (!mayPair && ConnectionChooser.rank(modes.mode, isOnCable(from), isCableAllowed = true) > 0) report(Status.Unpaired)
+            if (!mayPair && hearsUnpaired(from)) report(Status.Unpaired)
             return
         }
         Log.i(TAG, "wifi connected")
@@ -458,6 +621,7 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
 
     private fun resetPairing(allow: Boolean) {
         mayPair = allow
+        isPairingForCable = false
         pairingKey = PairingKey()
         pcPublic = null
         offered = null
@@ -538,7 +702,9 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
         }
     }
 
+    /** The only place that sends, so nothing gets around the check. */
     private fun transmit(packet: ByteArray, to: SocketAddress) {
+        if (!trustOf(to).mayTalk) return
         try {
             socket?.send(DatagramPacket(packet, packet.size, to))
         } catch (_: IOException) {
@@ -547,7 +713,8 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
     }
 
     private fun report(status: Status) {
-        main.post { onStatus?.invoke(status) }
+        val number = tryNumber
+        main.post { if (tries.isCurrent(number)) onStatus?.invoke(status) }
     }
 
     private fun keyFor(pcId: String) = prefs.getString(KEY + pcId, null)?.hexToBytes()
@@ -565,6 +732,7 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
         const val TARGET_NAME = "target_name"
         const val KEY = "key_"
         const val NAME = "name_"
+        const val NETWORKS = "networks"
         const val SEEN_MS = 4_000L
         const val MAX_SEEN = 20
 

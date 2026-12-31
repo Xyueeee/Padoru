@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 
 namespace Padoru
@@ -73,7 +72,7 @@ namespace Padoru
             public byte[] State = XboxReport.Neutral, Undelivered;
             public bool IsDead;
             public long? Joined; // When its phone got it, or null if the order was chosen since.
-            public int Seen; // Buttons, see Look.
+            public int[] Presses = new int[Padoru.Presses.Count]; // See Look.
             public long? Used; // When something was pressed or moved last.
             public int Place { get { return Pad.Place ?? 0; } }
         }
@@ -81,7 +80,7 @@ namespace Padoru
         /// <summary>A controller as the window sees it.</summary>
         sealed class Seat
         {
-            public Slot Slot; // Also the lock for its State, Seen and Used, which is never held for long.
+            public Slot Slot; // Also the lock for its State, Presses and Used, which is never held for long.
             public int Place;
             public string Connection;
         }
@@ -134,6 +133,17 @@ namespace Padoru
                 Refusal why;
                 return links.TryGetValue(connection, out link) && refused.TryGetValue(link.Device, out why) ? why : Refusal.None;
             }
+        }
+
+        /// <summary>
+        /// The player number of the phone on this connection, or 0 if it has none. It's the same on all of a phone's connections, so
+        /// it doesn't change while the phone moves to another one. Never waits for Windows.
+        /// </summary>
+        public int PlaceOf(string connection)
+        {
+            string device = deviceOf(connection);
+            Seat seat = seats.FirstOrDefault(s => s.Connection != null && deviceOf(s.Connection) == device);
+            return seat == null ? 0 : seat.Place;
         }
 
         /// <summary>All virtual controllers, by place.</summary>
@@ -256,16 +266,16 @@ namespace Padoru
         }
 
         /// <summary>What games see at this place, or null if it has none of Padoru's controllers.</summary>
-        /// <param name="seen">All buttons that were pressed since the last call, as a quick tap can be over by then.</param>
-        public byte[] Look(int place, out int seen)
+        /// <param name="presses">How often each button was pressed since the last call, as a quick tap can be over by then. See <see cref="Presses"/>.</param>
+        public byte[] Look(int place, out int[] presses)
         {
-            seen = 0;
+            presses = null;
             Seat seat = seats.FirstOrDefault(s => s.Place == place);
             if (seat == null) return null;
             lock (seat.Slot)
             {
-                seen = seat.Slot.Seen;
-                seat.Slot.Seen = 0;
+                presses = seat.Slot.Presses;
+                seat.Slot.Presses = new int[Presses.Count];
                 return seat.Slot.State;
             }
         }
@@ -467,7 +477,7 @@ namespace Padoru
                 Deliver(slot, XboxReport.Neutral);
                 lock (slot)
                 {
-                    slot.Seen = 0;
+                    slot.Presses = new int[Presses.Count];
                     slot.Used = null;
                 }
             }
@@ -503,8 +513,8 @@ namespace Padoru
         {
             lock (slot)
             {
+                Presses.Add(slot.Presses, slot.State, state);
                 slot.State = state;
-                slot.Seen |= XboxReport.ButtonsOf(state);
                 if (XboxReport.IsUsed(state)) slot.Used = clock();
             }
             try

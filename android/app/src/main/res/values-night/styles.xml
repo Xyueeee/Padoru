@@ -1,21 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="background">#FF1B0D10</color>
-    <color name="padoru_red">#FFC8102E</color>
-
     <!-- The app icon -->
     <color name="logo">#FFFFFFFF</color>
     <color name="logo_background">#FF000000</color>
 
-    <!-- The controller. Keys are red with a light label. -->
-    <color name="pad_label">#FFFFF6F0</color>
-    <color name="pad_line">#FFFFF6F0</color>
-    <color name="pad_panel">#FF331A1F</color>
-    <color name="pad_pressed">#FFFFF6F0</color>
-    <color name="pad_pressed_label">#FFC8102E</color>
+    <!-- Everything else is grey, except for the lights. -->
+    <color name="background">#FF000000</color>
+    <color name="text">#FFF5F5F5</color>
+    <color name="soft">#FFB3B3B3</color>
+    <color name="raised">#FF141414</color>
+    <color name="fill">#FF292929</color>
+    <color name="line">#FF363636</color>
+    <color name="ring">#FF8A8A8A</color>
+    <color name="light_off">#FF5A5A5A</color>
+    <color name="light_use">#FF5FD08A</color>
+    <color name="light_busy">#FFFFC46B</color>
+    <color name="light_ask">#FFFF8078</color>
 
     <style name="Theme.Padoru" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
-        <item name="android:colorAccent">@color/padoru_red</item>
+        <item name="android:colorAccent">@color/text</item>
     </style>
 </resources>

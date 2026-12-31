@@ -15,6 +15,8 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import com.padoru.core.CableProtocol
+import com.padoru.core.ComingBack
+import com.padoru.core.Feedback
 import com.padoru.core.GamepadState
 import com.padoru.core.GamepadTransport
 import com.padoru.core.ModeSync
@@ -60,6 +62,12 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
 
     /** Called on the main thread if the PC has no place for this phone, while it was sending input. Says whether all are taken. */
     var onReplaced: ((ModeSync.Leave) -> Unit)? = null
+
+    /** Called on the main thread whenever the PC says that it uses this phone. After [onReplaced], it changed its mind. */
+    var onTakenBack: (() -> Unit)? = null
+
+    /** Called on the main thread when the PC says something new about this phone's virtual controller. */
+    var onFeedback: ((Feedback) -> Unit)? = null
 
     private val appContext = context.applicationContext
     private val usb = appContext.getSystemService(UsbManager::class.java)
@@ -114,12 +122,22 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
     private var accessoryMs = 0L
     private var changedMs: Long? = null
 
+    /** Since when it's plugged into a computer, or null if it isn't. Only for the main thread. */
+    var pluggedMs: Long? = null
+        private set
+
+    /** Null until Android said it, which takes a moment after [start]. Only for the main thread. */
+    var isPlugged: Boolean? = null
+        private set
+
     /** Whether accessory mode just started or ended. Only for the main thread. */
     val isNew get() = changedMs.let { it != null && now() - it < NEW_MS }
 
     private val changed = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == USB_STATE) {
+                pluggedMs = if (intent.getBooleanExtra("connected", false)) pluggedMs ?: now() else null
+                isPlugged = pluggedMs != null
                 val wasAccessory = isAccessory
                 isAccessory = intent.getBooleanExtra("accessory", false)
                 if (isAccessory != wasAccessory) changedMs = now()
@@ -308,7 +326,9 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
             if (name == null || id != inCharge) return@let
             modes.hear(it)
             sayMode()
+            if (ComingBack.isTakenBack(it)) main.post { onTakenBack?.invoke() }
         }
+        CableProtocol.feedback(message, size)?.let { main.post { onFeedback?.invoke(it) } }
         CableProtocol.next(message, size)?.let { wanted ->
             main.post {
                 if (wanted != CableProtocol.Next.FILES) onLeaving?.invoke()

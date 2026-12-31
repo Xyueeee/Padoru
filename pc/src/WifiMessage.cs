@@ -13,7 +13,7 @@ namespace Padoru
     sealed class WifiMessage
     {
         const byte BeaconType = 1, JoinType = 2, PcKeyType = 3, WelcomeType = 4, InputType = 5, RevealType = 6;
-        const byte UnpairType = 7, ModeType = 9; // 8 is only for the cable.
+        const byte UnpairType = 7, ModeType = 9, FeedbackType = 12; // 8, 10 and 11 are only for the cable.
         const int HeaderSize = 5, IdSize = 8, CounterSize = 4, ReportSize = 13, SignatureSize = 8, StateSize = 3, MaxName = 40, CommitmentSize = 32, PublicKeySize = 64;
         const int BodyStart = HeaderSize + IdSize;
         const int NameStart = BodyStart + 1 + CommitmentSize;
@@ -122,6 +122,12 @@ namespace Padoru
         public static byte[] Mode(string senderId, byte[] session, uint counter, byte[] state, byte[] key)
         {
             return Signed(Join(Header(ModeType), Hex.Parse(senderId), session, BitConverter.GetBytes(counter), state), key);
+        }
+
+        /// <summary>Only for phones. Counts together with <see cref="Mode"/>.</summary>
+        public static byte[] Feedback(string pcId, byte[] session, uint counter, Feedback feedback, byte[] key)
+        {
+            return Signed(Join(Header(FeedbackType), Hex.Parse(pcId), session, BitConverter.GetBytes(counter), feedback.Bytes), key);
         }
 
         // What the phone sends, for the tests.

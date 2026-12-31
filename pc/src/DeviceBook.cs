@@ -75,7 +75,7 @@ namespace Padoru
         const byte MessageType = 9;
         const int HeaderSize = 5, StateSize = 3, IdSize = 8;
         public const string Unnamed = "Phone";
-        const string None = "-", New = "new", NotUp = "not-up", NotDown = "not-down", Not = "not:", Was = "was:", Tablet = "tablet", Opens = "opens", Removed = "removed";
+        const string None = "-", New = "new", NotUp = "not-up", NotDown = "not-down", Not = "not:", Was = "was:", Tablet = "tablet", Opens = "opens", Removed = "removed", Forgotten = "forgotten";
 
         readonly string path;
         readonly ModeSync usual;
@@ -85,6 +85,7 @@ namespace Padoru
         readonly object gate = new object();
         readonly List<Device> devices = new List<Device>();
         readonly List<Device> removed = new List<Device>(); // By the user. They stay away until they ask to come back, see Remove.
+        readonly List<Device> forgotten = new List<Device>(); // Unpaired on the phone. Only kept to know its cable and Bluetooth address again.
         readonly Dictionary<string, string> cables = new Dictionary<string, string>(); // Which phone is on it, by connection.
 
         /// <summary>Called with the mode from before, once a phone changed its own. On any thread.</summary>
@@ -205,8 +206,9 @@ namespace Padoru
                 if (device != null && (clean == null || clean == device.Name)) return device;
                 if (device == null)
                 {
-                    Device back = removed.FirstOrDefault(d => d.Id == id || d.Merged.Contains(id));
+                    Device back = removed.Concat(forgotten).FirstOrDefault(d => d.Id == id || d.Merged.Contains(id));
                     removed.RemoveAll(d => d.Id == id || d.Merged.Contains(id));
+                    forgotten.RemoveAll(d => d.Id == id || d.Merged.Contains(id));
                     foreach (Device other in devices.Where(d => d.Merged.Contains(id)))
                     {
                         clean = clean ?? other.Name;
@@ -215,6 +217,8 @@ namespace Padoru
                     devices.Add(device = Make(id, usual.Mode, usual.IsNew));
                     // Without its serial number, its cable would count as that of a new phone, which can be taken for WinUSB.
                     if (back != null && devices.All(d => d.Serial != back.Serial)) device.Serial = back.Serial;
+                    if (back != null) clean = clean ?? back.Name; // On the cable it can't say that.
+                    if (back != null && devices.All(d => d.Bluetooth != back.Bluetooth)) device.Bluetooth = back.Bluetooth; // Nor that.
                     if (isOther) device.Others = new[] { merged.Id };
                     usual.Delivered(); // Only the first phone is told what was chosen before any was there.
                 }
@@ -246,7 +250,7 @@ namespace Padoru
                 isFresh = device == null;
                 same = devices.Where(d => d.Id != id && d.Bluetooth == connection).Select(d => d.Id).FirstOrDefault();
             }
-            device = Add(id, device == null || device.Name == null ? name : null);
+            device = Add(id, device == null || device.Name == null || device.Name == Unnamed ? name : null);
             SetKind(device, isTablet);
             bool isKnownThere = device.Bluetooth == connection;
             device.Bluetooth = connection;
@@ -302,6 +306,12 @@ namespace Padoru
             lock (gate) return devices.All(d => d.Id != id) && removed.Any(d => d.Id == id || d.Merged.Contains(id) || d.Bluetooth == connection);
         }
 
+        /// <summary>How the phone with this Bluetooth connection was used last, also if it was removed, or null if it isn't known.</summary>
+        public ConnectionMode? ModeOnBluetooth(string connection)
+        {
+            lock (gate) return devices.Concat(removed).Where(d => d.Bluetooth == connection).Select(d => (ConnectionMode?)d.Modes.Mode).FirstOrDefault();
+        }
+
         /// <summary>The removed phone with this serial number, or null.</summary>
         Device RemovedOn(string serial)
         {
@@ -331,7 +341,10 @@ namespace Padoru
         {
             lock (gate)
             {
-                if (devices.RemoveAll(d => d.Id == id) == 0) return;
+                Device device = devices.FirstOrDefault(d => d.Id == id);
+                if (device == null) return;
+                devices.Remove(device);
+                if (IsId(id)) forgotten.Add(device);
                 foreach (string connection in cables.Where(c => c.Value == id).Select(c => c.Key).ToList()) cables.Remove(connection);
             }
             Save();
@@ -521,7 +534,7 @@ namespace Padoru
             long number;
             lock (gate)
             {
-                lines = devices.Concat(removed).Select(d => string.Join(" ", d.Id, (int)d.Modes.Mode, MoreOf(d),
+                lines = devices.Concat(removed).Concat(forgotten).Select(d => string.Join(" ", d.Id, (int)d.Modes.Mode, MoreOf(d),
                     d.Serial == null || d.Serial.Any(char.IsWhiteSpace) ? None : d.Serial, d.Name)).ToArray();
                 number = ++saves;
             }
@@ -535,7 +548,7 @@ namespace Padoru
 
         string MoreOf(Device device)
         {
-            string[] all = new[] { device.Modes.IsNew ? New : null, device.Modes.MayMoveUp ? null : NotUp, device.Modes.MayMoveDown ? null : NotDown, device.Bluetooth, device.IsTablet ? Tablet : null, device.OpensApp ? Opens : null, removed.Contains(device) ? Removed : null }.Concat(device.Others.Select(o => Not + o)).Concat(device.Merged.Select(m => Was + m)).ToArray();
+            string[] all = new[] { device.Modes.IsNew ? New : null, device.Modes.MayMoveUp ? null : NotUp, device.Modes.MayMoveDown ? null : NotDown, device.Bluetooth, device.IsTablet ? Tablet : null, device.OpensApp ? Opens : null, removed.Contains(device) ? Removed : null, forgotten.Contains(device) ? Forgotten : null }.Concat(device.Others.Select(o => Not + o)).Concat(device.Merged.Select(m => Was + m)).ToArray();
             return all.All(m => m == null) ? None : string.Join(",", all.Where(m => m != null));
         }
 
@@ -558,7 +571,7 @@ namespace Padoru
                     device.Merged = more.Where(m => m.StartsWith(Was)).Select(m => m.Substring(Was.Length)).ToArray();
                     device.Serial = parts[3] == None ? null : parts[3];
                     device.Name = parts[4] == "" ? null : parts[4];
-                    (more.Contains(Removed) ? removed : devices).Add(device);
+                    (more.Contains(Removed) ? removed : more.Contains(Forgotten) ? forgotten : devices).Add(device);
                 }
                 else isGood = false;
             }

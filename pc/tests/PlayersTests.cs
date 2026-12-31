@@ -111,8 +111,8 @@ namespace Padoru
                 string seen = null;
                 var window = new Thread(() =>
                 {
-                    int buttons;
-                    bool isThere = w.Players.Look(1, out buttons) != null;
+                    int[] presses;
+                    bool isThere = w.Players.Look(1, out presses) != null;
                     seen = w.Players.Now().Count + " " + isThere + " " + w.Players.IsUsed(1);
                     answered.Set();
                 });
@@ -134,9 +134,35 @@ namespace Padoru
             Full(check);
             Swap(check);
             Reorder(check);
+            Numbers(check);
             SavedOrder(check);
             Failures(check);
             Plain(check);
+        }
+
+        /// <summary>What each phone is told.</summary>
+        static void Numbers(Action<string, object, object> check)
+        {
+            var w = new World();
+            check("nobody has a number before there's input", 0, w.Players.PlaceOf(A));
+            foreach (string phone in new[] { A, B }) w.Players.Report(phone, Pressed(0));
+            w.Run(1500, A, B);
+            Func<string> numbers = () => w.Players.PlaceOf(A) + " " + w.Players.PlaceOf(B) + " " + w.Players.PlaceOf(C);
+            check("each phone has its number", "1 2 0", numbers());
+            w.Players.Move(1, 2);
+            check("which moves with it", "2 1 0", numbers());
+            w.Cables[Bluetooth] = A;
+            check("another connection of the same phone has the same one", 2, w.Players.PlaceOf(Bluetooth));
+            w.Players.Report(Bluetooth, Pressed(0));
+            w.Players.Report(A, null);
+            check("so it stays while the phone moves over", "2 2", w.Players.PlaceOf(A) + " " + w.Players.PlaceOf(Bluetooth));
+            w.Players.Report(Bluetooth, null);
+            check("until it's gone", "0 1", w.Players.PlaceOf(A) + " " + w.Players.PlaceOf(B));
+
+            w = new World { Real = 3 };
+            foreach (string phone in new[] { A, B }) w.Players.Report(phone, Pressed(0));
+            w.Run(1500, A, B);
+            check("one without a place has none", 0, w.Players.PlaceOf(B));
         }
 
         static void Reorder(Action<string, object, object> check)
@@ -164,11 +190,22 @@ namespace Padoru
 
             w.Players.Report(A, Pressed(1));
             w.Players.Report(A, Pressed(0));
-            int seen;
-            check("a quick tap can still be shown", "0 " + ButtonA, BitConverter.ToUInt16(w.Players.Look(3, out seen), 0) + " " + seen);
-            w.Players.Look(3, out seen);
-            check("but only once", 0, seen);
-            check("there's nothing to see at a place without a controller", null, w.Players.Look(2, out seen));
+            int[] presses;
+            check("a quick tap can still be shown", "0 1", BitConverter.ToUInt16(w.Players.Look(3, out presses), 0) + " " + presses[12]);
+            w.Players.Look(3, out presses);
+            check("but only once", 0, presses.Sum());
+            for (int i = 0; i < 5; i++) w.Players.Report(A, Pressed(1));
+            w.Players.Look(3, out presses);
+            check("a held button is one press", 1, presses[12]);
+            w.Players.Report(A, Pressed(1));
+            w.Players.Look(3, out presses);
+            check("also when it's looked at in between", 0, presses[12]);
+            w.Players.Report(A, Pressed(0));
+            w.Players.Report(A, Pressed(1));
+            w.Players.Move(3, 1);
+            w.Players.Look(1, out presses);
+            check("a tap from before the order changed isn't shown at the new place", 0, presses.Sum());
+            check("there's nothing to see at a place without a controller", null, w.Players.Look(2, out presses));
         }
 
         static void SavedOrder(Action<string, object, object> check)

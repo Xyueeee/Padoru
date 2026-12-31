@@ -17,8 +17,17 @@ class KeyCheck {
         if (strange < LIMIT) strange++
     }
 
+    /** Whether this phone asked the PC anything since [reset]. Until then, what it answers was meant for the attempt before. */
+    var mayAnswer = false
+        private set
+
+    fun asked() {
+        mayAnswer = true
+    }
+
     fun reset() {
         strange = 0
+        mayAnswer = false
     }
 
     /** What to tell the PC. Once the user picked it again, saying no makes it ask for a new code. */

@@ -29,6 +29,11 @@ namespace Padoru
             check("unless the user chooses the cable", true, use.MayInvite("a", WinUsb, false));
             use.Rest("a");
             check("or its app opens", true, use.MayInvite("a", Automatic, true));
+
+            check("when automatic, MIDI is fine as it is", false, CableUse.MayTakeMidi(Automatic, false));
+            check("but not for a phone that's being added for WinUSB", true, CableUse.MayTakeMidi(Automatic, true));
+            check("a phone that's set to WinUSB doesn't stay in MIDI", true, CableUse.MayTakeMidi(ConnectionMode.WinUsb, false));
+            check("one that's set to MIDI does, also while adding it", false, CableUse.MayTakeMidi(ConnectionMode.Midi, true));
             check("which lasts", true, use.MayInvite("a", Automatic, false));
             check("and it gets the full time again", false, use.IsOver("a", Automatic, false, false));
 
@@ -42,6 +47,11 @@ namespace Padoru
             now += CableUse.GoneMs;
             use.Present(new string[0]);
             check("a real one does", true, use.MayInvite("a", Automatic, false));
+
+            use.Rest("a");
+            use.LookAgain();
+            check("so does adding a phone here, as it can be one that stayed plugged in", true, use.MayInvite("a", Automatic, false));
+            check("and it gets the full time", false, use.IsOver("a", Automatic, false, false));
 
             use = start();
             Func<string, bool> isUnknown = serial => serial != "known";

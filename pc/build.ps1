@@ -12,9 +12,9 @@ if ((Get-FileHash $driver -Algorithm SHA256).Hash -ne $expected) { throw "Unexpe
 $bundle = "/resource:$driver,ViGEmBus.exe", "/resource:$PSScriptRoot\driver\LICENSE-ViGEmBus.txt,ViGEmBus.txt"
 
 & $csc /nologo /warnaserror $bundle /out:$out\Tests.exe "$src\XboxReport.cs" "$src\WifiMessage.cs" "$src\PairingKey.cs" "$src\WifiHost.cs" `
-    "$src\Pairings.cs" "$src\Questions.cs" "$src\Persistent.cs" "$src\Watcher.cs" "$src\Players.cs" "$src\Places.cs" "$src\History.cs" "$src\Settings.cs" "$src\SafeFile.cs" "$src\Guides.cs" "$src\DeviceBook.cs" "$src\Controllers.cs" "$src\DriverInstaller.cs" `
-    "$src\Devices.cs" "$src\WinUsb.cs" "$src\UsbPhones.cs" "$src\CableUse.cs" "$src\Handover.cs" "$src\LinkLog.cs" "$src\UsbSetup.cs" "$src\Log.cs" "$src\Admin.cs" "$src\PhonePad.cs" "$src\BluetoothPhones.cs" `
-    "$src\Wired.cs" "$src\ModeSync.cs" "$src\Adoptions.cs" "$src\FocusKeeper.cs" "$src\Tethering.cs" "$src\MidiFraming.cs" "$src\MidiPort.cs" "$PSScriptRoot\tests\*.cs"
+    "$src\Pairings.cs" "$src\Questions.cs" "$src\Persistent.cs" "$src\Watcher.cs" "$src\Players.cs" "$src\Flash.cs" "$src\Feedback.cs" "$src\Places.cs" "$src\History.cs" "$src\Settings.cs" "$src\SafeFile.cs" "$src\Guides.cs" "$src\DeviceBook.cs" "$src\Controllers.cs" "$src\DriverInstaller.cs" `
+    "$src\Devices.cs" "$src\WinUsb.cs" "$src\UsbPhones.cs" "$src\CableUse.cs" "$src\Handover.cs" "$src\LinkLog.cs" "$src\UsbSetup.cs" "$src\Log.cs" "$src\Admin.cs" "$src\PhonePad.cs" "$src\BluetoothPhones.cs" "$src\Hiding.cs" "$src\BluetoothEntries.cs" `
+    "$src\Wired.cs" "$src\ModeSync.cs" "$src\Adoptions.cs" "$src\FocusKeeper.cs" "$src\Tethering.cs" "$src\NetworkBook.cs" "$src\MidiFraming.cs" "$src\MidiPort.cs" "$PSScriptRoot\tests\*.cs"
 if ($LASTEXITCODE) { exit 1 }
 & $out\Tests.exe
 if ($LASTEXITCODE) { exit 1 }

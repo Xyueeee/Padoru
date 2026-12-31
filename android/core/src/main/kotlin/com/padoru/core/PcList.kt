@@ -16,6 +16,23 @@ object PcList {
                 wifiName.length == MAX_WINDOWS_NAME && bluetoothName.startsWith(wifiName, ignoreCase = true)
             )
 
+    /**
+     * Whether unpairing a PC over Wi-Fi is also about the one that Bluetooth remembers, as the user means the PC and not one way
+     * to it.
+     *
+     * @param isPicked Whether the unpaired one was the PC that this phone is for.
+     * @param bluetoothName Null if it can't be known now, as Bluetooth is off or not allowed.
+     */
+    fun isUnpairedToo(wifiName: String, isPicked: Boolean, bluetoothName: String?): Boolean =
+        if (bluetoothName == null || wifiName.isEmpty()) isPicked else isSame(wifiName, bluetoothName)
+
+    /**
+     * Whether Bluetooth is only a guess when the user chooses a PC, so that Automatic leaves it alone until it worked once.
+     *
+     * @param hasWifi Whether the PC can also be reached over Wi-Fi.
+     */
+    fun isGuess(mode: Mode, hasWifi: Boolean): Boolean = if (mode == Mode.AUTOMATIC) hasWifi else !mode.isBluetooth
+
     /** PCs with the same name stay apart, as nothing tells which one is which. */
     fun <W, B> merge(wifi: List<Pair<String, W>>, bluetooth: List<Pair<String, B>>): List<Entry<W, B>> {
         val rest = bluetooth.toMutableList()

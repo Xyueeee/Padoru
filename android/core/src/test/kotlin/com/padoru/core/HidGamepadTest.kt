@@ -72,4 +72,13 @@ class HidGamepadTest {
         // Gamepad, hat, X, Y, Z, Rz (sticks), Rx, Ry (triggers), then the private channel's
         assertEquals(listOf(0x05, 0x39, 0x30, 0x31, 0x32, 0x35, 0x33, 0x34, 1, 2, 3), usages)
     }
+
+    @Test
+    fun `a report can say that the phone may be leaving, which changes nothing else`() {
+        val held = GamepadState(buttons = setOf(Button.A), dpad = Dpad.LEFT)
+        val usual = HidGamepad.encodeForPcApp(held, Mode.BLUETOOTH, isNew = false)
+        val last = HidGamepad.encodeForPcApp(held, Mode.BLUETOOTH, isNew = false, mayLeave = true)
+        assertEquals(usual[2].toInt() or 0x10, last[2].toInt())
+        assertEquals(usual.toList().filterIndexed { at, _ -> at != 2 }, last.toList().filterIndexed { at, _ -> at != 2 })
+    }
 }

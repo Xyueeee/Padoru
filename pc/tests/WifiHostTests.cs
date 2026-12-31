@@ -54,6 +54,9 @@ namespace Padoru
             check("wifi mode to the phone", "506164010911121314151617182122232425262728020100000201026f1a1f29966a83c4",
                 Hex.Text(WifiMessage.Mode(PcId, Session, 258, new byte[] { 2, 1, 2 }, Key)));
 
+            check("wifi player number to the phone", "506164010c11121314151617182122232425262728020100000280ffa1b8fa654416eaab",
+                Hex.Text(WifiMessage.Feedback(PcId, Session, 258, new Feedback(2, 128, 255), Key)));
+
             byte[] shared;
             string code;
             using (PairingKey pc = From('2', PcPublic))
@@ -80,6 +83,7 @@ namespace Padoru
             var host = new WifiHost(PcId, keys, delegate { }, () => now) { OnMode = (id, state) => heard.Add(Hex.Text(state)) };
             byte[] session = SessionIn(Send(host, Hex.Parse(Join))[0]), state1 = { 4, 1, 0 };
             check("wifi no mode before it's connected", true, host.Mode(PhoneId, state1) == null);
+            check("wifi nor a player number", true, host.Feedback(PhoneId, new Feedback(1)) == null);
             check("wifi nobody is there yet", 0, host.Present().Count);
             Send(host, WifiMessage.Mode(PhoneId, session, 1, state1, new byte[32]));
             check("wifi mode needs the right key", 0, heard.Count);
@@ -92,7 +96,12 @@ namespace Padoru
             now += WifiHost.HereMs;
             check("wifi until it goes quiet", 0, host.Present().Count);
             check("wifi mode to the phone is numbered", false, host.Mode(PhoneId, state1).SequenceEqual(host.Mode(PhoneId, state1)));
+            // The phone ignores what isn't newer than the last one, whichever of the two that was.
+            uint last = CounterIn(host.Mode(PhoneId, state1));
+            check("wifi so is the player number, together with it", (last + 1) + " " + (last + 2), CounterIn(host.Feedback(PhoneId, new Feedback(1))) + " " + CounterIn(host.Mode(PhoneId, state1)));
         }
+
+        static uint CounterIn(byte[] packet) { return packet == null || packet.Length < 25 ? 0 : BitConverter.ToUInt32(packet, 21); }
 
         static void NewPhone(Action<string, object, object> check)
         {
@@ -299,6 +308,22 @@ namespace Padoru
             check("wifi unpaired phone's input ignored", true, Report(host, session, 2, Key) == null);
             check("wifi unpaired phone gets no welcome", true, host.Welcome(PhoneId) == null);
             check("wifi unpaired phone has to pair", false, IsWelcome(Send(host, join)[0]));
+            check("wifi unpaired without a last word", 0, host.LastWords().Count);
+
+            // A removed phone has to know why it's gone, or its user couldn't ask to be back on another connection.
+            keys[PhoneId] = Key;
+            session = SessionIn(Send(host, join)[0]);
+            Report(host, session, 1, Key);
+            uint before = CounterIn(host.Mode(PhoneId, ModeSync.RemovedState));
+            host.Unpair(PhoneId, ModeSync.RemovedState);
+            check("wifi removed phone's input ignored at once", true, Report(host, session, 2, Key) == null);
+            var words = new List<string>();
+            for (int i = 0; i < 5; i++)
+                foreach (KeyValuePair<string, byte[]> word in host.LastWords())
+                    words.Add(word.Key + " " + (CounterIn(word.Value) - before) + " " + word.Value.SequenceEqual(WifiMessage.Mode(PcId, session, CounterIn(word.Value), ModeSync.RemovedState, Key)));
+            check("wifi removed phone is told so, more than once, as each can get lost", string.Join(",", Enumerable.Range(1, 3).Select(i => PhoneId + " " + i + " True")), string.Join(",", words));
+            host.Unpair("0000000000000000", ModeSync.RemovedState);
+            check("wifi nobody to tell", 0, host.LastWords().Count);
         }
 
         /// <summary>A key with a known private part, made of one repeated digit.</summary>

@@ -62,7 +62,7 @@ class ModeSync(mode: Mode, isNew: Boolean, private val save: (Mode, Boolean) -> 
     fun pick(mode: Mode) = set(mode, true)
 
     fun hear(theirs: State) {
-        if (theirs.mode != Mode.PLAIN || theirs.isNew) wantsBack = false // Otherwise the PC may just ask who this is.
+        if (ComingBack.isTakenBack(theirs)) takenBack()
         theirs.moves?.let(::hear)
         val isAdopted = synchronized(this) {
             when {
@@ -85,11 +85,30 @@ class ModeSync(mode: Mode, isNew: Boolean, private val save: (Mode, Boolean) -> 
     var isTablet: () -> Boolean = { false }
 
     /** For [encode] and [HidGamepad.identity]. Older versions say 0 there, and ignore it. */
-    val kind: Byte get() = ((if (isTablet()) 1 else 2) + (if (wantsBack) WANTS_BACK else 0)).toByte()
+    val kind: Byte get() = ((if (isTablet()) 1 else 2) + (if (wantsBack) WANTS_BACK else 0) + HEARS_FEEDBACK).toByte()
 
     /** The user asked here to connect again after the PC removed this phone, and the PC didn't take it back yet. */
     @Volatile
     var wantsBack = false
+
+    /** What was used when the PC removed this phone, or null if it didn't. Also counts after a restart, as the PC may not say it again. */
+    @Volatile
+    var removedFrom: Mode? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            saveRemoved?.invoke(value)
+        }
+
+    /** Called with every change of [removedFrom], on any thread. */
+    @Volatile
+    var saveRemoved: ((Mode?) -> Unit)? = null
+
+    /** The PC uses this phone, so it isn't removed, or not any more. */
+    fun takenBack() {
+        wantsBack = false
+        removedFrom = null
+    }
 
     /** Why this phone has to leave. */
     enum class Leave { REPLACED, FULL, REMOVED }
@@ -123,6 +142,9 @@ class ModeSync(mode: Mode, isNew: Boolean, private val save: (Mode, Boolean) -> 
         private const val FULL = 2 // Where it says whether the mode is new. Older versions take it for no.
         private const val REMOVED = 4 // In the same place.
         private const val WANTS_BACK = 0x10
+
+        /** This version understands [Feedback] over Bluetooth. Older ones take it for the PC app leaving, so they mustn't get it. */
+        private const val HEARS_FEEDBACK = 0x20
         private const val TELL_BASE = 0x10
 
         /** Over Bluetooth, the PC says this instead of [State.isReplaced]. */

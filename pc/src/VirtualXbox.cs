@@ -51,7 +51,7 @@ namespace Padoru
             Controllers.SetOurs(serial, true);
             while (!isClosing() && !(Call(WaitReady, serial) && Centre()))
             {
-                Log.Write("Waiting for Windows to start the virtual Xbox controller.");
+                Log.Write("Waiting for Windows to start the virtual XInput controller.");
                 Thread.Sleep(RetryMs);
             }
             for (int waited = 0; !isClosing() && !((Place = Controllers.PlaceOf(serial)) > 0) && waited < PlaceMs; waited += RetryMs) Thread.Sleep(RetryMs);

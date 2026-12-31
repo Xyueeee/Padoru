@@ -65,12 +65,24 @@
     </Grid.Resources>
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
 
+    <StackPanel>
     <DockPanel Margin="12,8,24,8">
       <Button x:Name="OpenMenu" Content="&#xE700;" Style="{DynamicResource IconButton}" ToolTip="Menu" AutomationProperties.Name="Menu"/>
       <Button x:Name="Back" Content="&#xE76B;" Style="{DynamicResource IconButton}" ToolTip="Back" AutomationProperties.Name="Back"/>
       <Button x:Name="AddPhone" DockPanel.Dock="Right" Content="Add a phone" Style="{DynamicResource MainButton}" Margin="16,0,0,0" VerticalAlignment="Center"/>
       <TextBlock x:Name="PageTitle" Style="{DynamicResource Page}" Margin="8,0,0,0" VerticalAlignment="Center"/>
     </DockPanel>
+    <!-- About the network that this PC is on, on every page. -->
+    <Border x:Name="Network" Background="{DynamicResource Fill}" CornerRadius="{DynamicResource Round}" Padding="16,12" Margin="24,0,24,12" MaxWidth="1000" Visibility="Collapsed"><DockPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
+        <Button x:Name="AllowNetwork" Style="{DynamicResource MainButton}" Margin="0"/><Button x:Name="RefuseNetwork" Content="No" Margin="8,0,0,0" Background="{DynamicResource Level}" Tag="{DynamicResource Ring}"/>
+      </StackPanel>
+      <StackPanel VerticalAlignment="Center">
+        <TextBlock x:Name="NetworkTitle" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        <TextBlock x:Name="NetworkText" TextWrapping="Wrap"/>
+      </StackPanel>
+    </DockPanel></Border>
+    </StackPanel>
 
     <ScrollViewer x:Name="DevicesPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel Margin="24,8,24,12" MaxWidth="1000">
       <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
@@ -135,10 +147,23 @@
         <ComboBox x:Name="LookChoice" DockPanel.Dock="Right" Width="180" Margin="16,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Theme"/>
         <TextBlock Text="Theme" VerticalAlignment="Center"/>
       </DockPanel></Border>
+      <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="12"><DockPanel>
+        <Button x:Name="ManageNetworks" Content="Manage networks" DockPanel.Dock="Right" Margin="16,0,0,0" VerticalAlignment="Center"/>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Text="Networks"/>
+          <TextBlock Style="{DynamicResource Note}" Text="Where phones can find this PC over Wi-Fi."/>
+        </StackPanel>
+      </DockPanel></Border>
       <CheckBox x:Name="ShowsLog" Style="{DynamicResource SettingSwitch}" AutomationProperties.Name="Show the log"><StackPanel>
         <TextBlock Text="Show the log"/>
         <TextBlock Style="{DynamicResource Note}" Text="Adds a page to the menu with everything that happened since Padoru started. Useful to find a problem."/>
       </StackPanel></CheckBox>
+    </StackPanel></ScrollViewer>
+
+    <ScrollViewer x:Name="NetworksPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed"><StackPanel Margin="12,0,12,12" MaxWidth="1024">
+      <TextBlock Style="{DynamicResource Note}" Margin="12,8,12,12" Text="Phones can find this PC over Wi-Fi only on the networks that are on. Leave public and shared ones off. Bluetooth and the cable always work."/>
+      <StackPanel x:Name="NetworkList"/>
+      <TextBlock x:Name="NoNetworks" Text="No networks yet. This PC's network shows up here once it's connected." Margin="12,12,12,0" TextWrapping="Wrap" Visibility="Collapsed"/>
     </StackPanel></ScrollViewer>
 
     <ScrollViewer x:Name="DevicePage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed"><StackPanel Margin="24,8,24,12" MaxWidth="1000">

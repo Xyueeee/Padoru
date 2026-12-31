@@ -40,7 +40,7 @@ class TouchMapperTest {
     }
 
     @Test fun `finger slides between bumper and trigger both ways`() {
-        val controls = PadLayout.create(0f, 0f, 2400f, 1080f)
+        val controls = Presets.STANDARD.layout(0f, 0f, 2400f, 1080f)
         fun at(action: Action) = controls.controls.first { it.action == action }
         val sides = listOf(Button.LB to Action.Trigger(left = true), Button.RB to Action.Trigger(left = false))
         for ((button, trigger) in sides) {
@@ -61,7 +61,7 @@ class TouchMapperTest {
     }
 
     @Test fun `finger cannot slide from a bumper onto a face button`() {
-        val controls = PadLayout.create(0f, 0f, 2400f, 1080f)
+        val controls = Presets.STANDARD.layout(0f, 0f, 2400f, 1080f)
         val rb = controls.controls.first { it.action == Action.Press(Button.RB) }
         val y = controls.controls.first { it.action == Action.Press(Button.Y) }
         val mapper = TouchMapper(controls)

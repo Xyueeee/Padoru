@@ -17,6 +17,8 @@ namespace Padoru
             check("each step has something to read and to look at", true, all.SelectMany(g => g.Steps).All(s => s.Title.Length > 5 && s.Text.Length > 10 && s.Picture != null));
             check("short enough to follow", true, all.All(g => g.Steps.Length >= 2 && g.Steps.Length <= 4));
             check("says which PC to pick", true, all[0].Steps.Any(s => s.Text.Contains("GAMING-PC")));
+            check("in words that fit phones with v1.3 too, which show text there instead of icons", false, all.SelectMany(g => g.Steps).Any(s => s.Text.Contains("icons")));
+            check("where it matters", "WiFi Bluetooth Tethering", string.Join(" ", all.Where(g => g.Steps.Any(s => s.Text.Contains("the top of the screen"))).Select(g => g.Mode)));
             check("the phone's settings can't be opened from here, but Windows' can", "Bluetooth WinUsb",
                 string.Join(" ", all.Where(g => g.Steps.Any(s => s.Action != GuideAction.None)).Select(g => g.Mode)));
 
@@ -25,6 +27,25 @@ namespace Padoru
             check("a new phone came", other, byWifi.Arrived(new[] { wifi }, new[] { wifi, other }));
             check("but not the way that this is about", null, byWifi.Arrived(new[] { wifi }, new[] { wifi, usb }));
             check("a phone that's here already can get another way", usb, byUsb.Arrived(new[] { wifi }, new[] { usb }));
+
+            long time = 0;
+            string owner = usb; // Until the phone says who it is, a connection only stands for itself.
+            Func<string, string> deviceOf = c => c == wifi ? wifi : c == other ? other : owner;
+            var arrival = new Arrival(byUsb, new[] { other }, deviceOf, () => time);
+            check("while adding, nobody came yet", null, arrival.Look(new[] { other }));
+            check("until a phone comes in this way", usb, arrival.Look(new[] { other, usb }));
+            owner = wifi;
+            check("it can say who it is after that", usb, arrival.Look(new[] { other, usb }));
+            check("it can change to another way while the first one settles", bluetooth, arrival.Look(new[] { other, bluetooth }));
+            check("and back", usb, arrival.Look(new[] { other, usb }));
+            time += 1000;
+            check("or be away for a moment", usb, arrival.Look(new[] { other }));
+            time += Arrival.GoneMs - 1001;
+            check("which can take a while", usb, arrival.Look(new[] { other }));
+            check("then it's back", usb, arrival.Look(new[] { other, usb }));
+            time += Arrival.GoneMs;
+            check("one that's gone for longer left", null, arrival.Look(new[] { other }));
+            check("and can come again", usb, arrival.Look(new[] { other, usb }));
 
             check("what's set up for a phone", "WiFi: Ready|Bluetooth: Ready|WinUsb: Ready|Midi: Choose it on the phone|Tethering: Turn it on on the phone", Text(Ways.Of(true, true, true, null)));
             check("and what isn't", "WiFi: Needs pairing|Bluetooth: Needs pairing|WinUsb: Needs setup|Midi: Choose it on the phone|Tethering: Needs pairing",
@@ -53,6 +74,10 @@ namespace Padoru
                     check("with a guide", true, what.Mode != null && what.Step < all.First(g => g.Mode == what.Mode).Steps.Length);
                     check("and that nothing is lost meanwhile", now != null, what.Answer.StartsWith("Still on "));
                 }
+            check("USB Tethering has to go off before WinUSB, which only the phone can do", "True False False", string.Join(" ", new[] { tether, midi, null }
+                .Select(now => Help.Switching(ConnectionMode.WinUsb, now, true, true).Answer.Contains("Turn off USB Tethering"))));
+            check("nor before Wi-Fi, as Windows can leave that", "True False", string.Join(" ", new[] { tether, midi }.Select(now => Help.Switching(ConnectionMode.WiFi, now, true, true).Answer.Contains("Turn off USB Tethering"))));
+            check("but a phone that isn't set up needs that first", true, Help.Switching(ConnectionMode.WinUsb, tether, true, false).Answer.Contains("set up for WinUSB first"));
             check("a phone that isn't paired has more to do", false, Help.Switching(ConnectionMode.WiFi, midi, true, true).Answer == Help.Switching(ConnectionMode.WiFi, midi, false, true).Answer);
             var book = new DeviceBook();
             book.Identify(bluetooth, wifi, "Phone");

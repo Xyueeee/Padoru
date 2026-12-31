@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace Padoru
@@ -14,6 +15,8 @@ namespace Padoru
     ///
     /// It always sends first, because Windows' firewall lets the answers to that in. Waiting for phones to call would
     /// need a firewall rule, and so an admin prompt.
+    ///
+    /// On a network that the user didn't allow, it sends nothing and hears nothing.
     /// </summary>
     sealed class WifiLink : IDisposable
     {
@@ -26,33 +29,43 @@ namespace Padoru
             public EndPoint Address;
             public string Id; // What others know it by, which says whether it's on a cable.
             public long LastInput, LastSeen, LastWelcome;
+            public Feedback Told;
             public bool Silent = true; // Connected phones can also just say which mode they're in.
         }
 
         readonly string pcId;
         readonly WifiHost host;
+        readonly NetworkBook book;
+        readonly Networks windows = new Networks(); // Only used by one thread at a time.
         readonly Action<string, byte[]> onReport;
         readonly Func<string, byte[]> stateFor;
+        readonly Func<string, Feedback> feedbackFor;
         Socket socket; // Only used by the thread.
         readonly Thread thread;
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly Dictionary<string, Phone> phones = new Dictionary<string, Phone>();
         volatile bool closing;
-        readonly Dictionary<EndPoint, bool> tethered = new Dictionary<EndPoint, bool>(); // Asking Windows for every packet is slow.
+        readonly Dictionary<EndPoint, bool> allowed = new Dictionary<EndPoint, bool>(); // Looking it up for every packet is slow.
+        int bookChanges;
+        string saidQuiet = "";
         volatile bool isCableThere;
-        NetworkInterface[] networks = new NetworkInterface[0];
-        volatile NetworkInterface[] found; // The newest ones, from another thread.
+        NetworkFacts[] networks = new NetworkFacts[0];
+        volatile NetworkFacts[] found; // The newest ones, from another thread.
         volatile bool isChanged = true;
         int isLooking;
         long lookedMs;
 
         /// <param name="onReport">Called with a phone's id and its report, or null once it goes quiet.</param>
         /// <param name="stateFor">What to tell the phone on this connection about its mode.</param>
-        public WifiLink(string pcId, WifiHost host, Action<string, byte[]> onReport, Func<string, byte[]> stateFor)
+        /// <param name="feedbackFor">What to tell it about its virtual controller.</param>
+        /// <param name="book">Says which networks it may use.</param>
+        public WifiLink(string pcId, WifiHost host, NetworkBook book, Action<string, byte[]> onReport, Func<string, byte[]> stateFor, Func<string, Feedback> feedbackFor)
         {
+            this.feedbackFor = feedbackFor;
             this.stateFor = stateFor;
             this.pcId = pcId;
             this.host = host;
+            this.book = book;
             this.onReport = onReport;
             NetworkChange.NetworkAddressChanged += OnChange;
             thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
@@ -61,6 +74,9 @@ namespace Padoru
 
         /// <summary>Whether a phone shares its network with this PC.</summary>
         public bool IsCableThere { get { return isCableThere; } }
+
+        /// <summary>The networks that this PC is on.</summary>
+        public NetworkFacts[] Networks { get { return found ?? new NetworkFacts[0]; } }
 
         public void Dispose()
         {
@@ -104,6 +120,11 @@ namespace Padoru
                     {
                         lastTick = now;
                         CheckPhones(now);
+                        foreach (KeyValuePair<string, byte[]> word in host.LastWords())
+                        {
+                            Phone gone;
+                            if (phones.TryGetValue(word.Key, out gone)) Send(word.Value, gone.Address);
+                        }
                         host.Expire();
                     }
                     EndPoint from = new IPEndPoint(IPAddress.Any, 0);
@@ -131,6 +152,7 @@ namespace Padoru
 
         void Receive(byte[] packet, EndPoint from)
         {
+            if (!MayTalk(from)) return;
             WifiMessage message = WifiMessage.Read(packet);
             if (message == null) return;
             var replies = new List<byte[]>();
@@ -162,13 +184,19 @@ namespace Padoru
 
         bool IsTethered(EndPoint phone)
         {
-            bool isTethered;
-            if (tethered.TryGetValue(phone, out isTethered)) return isTethered;
-            try
+            return networks.Any(n => n.IsCable && n.Has(((IPEndPoint)phone).Address));
+        }
+
+        bool MayTalk(EndPoint other)
+        {
+            if (bookChanges != book.Changes)
             {
-                return tethered[phone] = Tethering.Has(networks, ((IPEndPoint)phone).Address);
+                bookChanges = book.Changes;
+                allowed.Clear();
             }
-            catch (NetworkInformationException) { return false; } // Just unplugged.
+            bool isAllowed;
+            if (!allowed.TryGetValue(other, out isAllowed)) allowed[other] = isAllowed = book.MayTalk(networks, ((IPEndPoint)other).Address);
+            return isAllowed;
         }
 
         void CheckPhones(long now)
@@ -181,8 +209,20 @@ namespace Padoru
                     phone.Silent = true;
                     onReport(phone.Id, null);
                 }
-                if (now - phone.LastSeen > ForgetMs) phones.Remove(pair.Key);
-                else if (now - phone.LastWelcome >= WelcomeMs)
+                if (now - phone.LastSeen > ForgetMs)
+                {
+                    phones.Remove(pair.Key);
+                    continue;
+                }
+                bool isDue = now - phone.LastWelcome >= WelcomeMs;
+                Feedback feedback = feedbackFor(phone.Id);
+                if (isDue || !feedback.Equals(phone.Told))
+                {
+                    byte[] told = host.Feedback(pair.Key, feedback);
+                    if (told != null) Send(told, phone.Address);
+                    phone.Told = feedback;
+                }
+                if (isDue)
                 {
                     phone.LastWelcome = now;
                     byte[] welcome = host.Welcome(pair.Key);
@@ -194,7 +234,7 @@ namespace Padoru
             }
         }
 
-        /// <summary>Broadcasts on every network, as Windows would otherwise pick just one, such as a VPN.</summary>
+        /// <summary>Broadcasts on every network that it may use, as Windows would otherwise pick just one, such as a VPN.</summary>
         void Announce()
         {
             LookForNetworks();
@@ -202,24 +242,28 @@ namespace Padoru
             if (networks != found)
             {
                 networks = found;
-                tethered.Clear();
+                allowed.Clear();
             }
             byte[] beacon = WifiMessage.Beacon(pcId, Environment.MachineName);
-            bool isThere = networks.Any(n => n.OperationalStatus == OperationalStatus.Up && Tethering.IsAdapter(n.Description));
+            bool isThere = networks.Any(n => n.IsCable);
             if (isThere != isCableThere) Log.Write(!isThere ? "Tethering: the phone's network is gone."
                 : "Tethering: a phone shares its network. Waiting for Padoru on it, if its connection is Automatic or USB Tethering.");
             isCableThere = isThere;
-            foreach (NetworkInterface network in networks)
+            foreach (Tuple<IPAddress, IPAddress> address in networks.Where(n => NetworkBook.MayTalk(book.TrustOf(n))).SelectMany(n => n.Addresses))
             {
-                if (network.OperationalStatus != OperationalStatus.Up || network.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-                foreach (UnicastIPAddressInformation address in network.GetIPProperties().UnicastAddresses)
-                {
-                    if (address.Address.AddressFamily != AddressFamily.InterNetwork) continue;
-                    byte[] mask = address.IPv4Mask.GetAddressBytes();
-                    byte[] broadcast = address.Address.GetAddressBytes().Select((b, i) => (byte)(b | ~mask[i])).ToArray();
-                    Send(beacon, new IPEndPoint(new IPAddress(broadcast), PhonePort));
-                }
+                byte[] mask = address.Item2.GetAddressBytes();
+                byte[] broadcast = address.Item1.GetAddressBytes().Select((b, i) => (byte)(b | ~mask[i])).ToArray();
+                Send(beacon, new IPEndPoint(new IPAddress(broadcast), PhonePort));
             }
+            SayWhereQuiet();
+        }
+
+        void SayWhereQuiet()
+        {
+            int refused = networks.Count(n => book.TrustOf(n) == Trust.No), unasked = networks.Count(n => book.TrustOf(n) == Trust.New);
+            string text = unasked > 0 ? "Wi-Fi: quiet on a new network, until the user says whether it's their own." : refused > 0 ? "Wi-Fi: quiet on a network that isn't the user's own." : "";
+            if (text != saidQuiet && text != "") Log.Write(text);
+            saidQuiet = text;
         }
 
         /// <summary>Asking Windows takes long enough for games to notice, so it's done on another thread, and only now and then.</summary>
@@ -232,15 +276,20 @@ namespace Padoru
             {
                 try
                 {
-                    found = NetworkInterface.GetAllNetworkInterfaces();
+                    NetworkFacts[] all = windows.Look();
+                    book.Seen(all);
+                    found = all;
                 }
                 catch (NetworkInformationException) { } // A network went away meanwhile. The next look may work.
+                catch (COMException) { }
                 isLooking = 0;
             });
         }
 
+        /// <summary>The only place that sends, so nothing gets around the check.</summary>
         void Send(byte[] packet, EndPoint to)
         {
+            if (!MayTalk(to)) return;
             try
             {
                 socket.SendTo(packet, to);

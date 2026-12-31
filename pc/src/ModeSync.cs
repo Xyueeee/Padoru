@@ -13,7 +13,7 @@ namespace Padoru
     sealed class ModeSync
     {
         const int Size = 3, TellBase = 0x10, LimitsBase = 0x10, ClaimBase = 0x40;
-        const byte Replaced = 3, Full = 2, Removed = 4, WantsBackBit = 0x10, KnowsItselfBit = 0x80;
+        const byte Replaced = 3, Full = 2, Removed = 4, WantsBackBit = 0x10, HearsFeedbackBit = 0x20, KnowsItselfBit = 0x80;
         const int IdAt = 3, IdSize = 8, KindAt = IdAt + IdSize + 1;
 
         readonly object gate = new object();
@@ -157,6 +157,9 @@ namespace Padoru
 
         public static bool WantsBack(byte[] identity) { return WantsBack(identity[KindAt]); }
 
+        /// <summary>Whether this version of the phone app understands <see cref="Feedback"/> over Bluetooth.</summary>
+        public static bool HearsFeedback(byte[] identity) { return (identity[KindAt] & HearsFeedbackBit) != 0; }
+
         /// <summary>
         /// Says over Bluetooth that there's no place for the phone. Older versions only know the first, which says that another
         /// one took over.
@@ -198,6 +201,13 @@ namespace Padoru
                 : connection.StartsWith(Wired.TetherPrefix) ? ConnectionMode.Tethering : connection.StartsWith(Wired.BluetoothPrefix) ? ConnectionMode.Bluetooth : ConnectionMode.WiFi;
         }
 
+        /// <summary>Whether this app can use that mode now. A phone that's already on WinUSB stays there without the rights.</summary>
+        /// <param name="current">The phone's connection, by its id.</param>
+        public static bool IsPossible(ConnectionMode mode, string current, bool lacksAdmin)
+        {
+            return mode != ConnectionMode.WinUsb || !lacksAdmin || current != null && current.StartsWith(Wired.UsbPrefix);
+        }
+
         /// <summary>The way of using the cable that a mode needs, or null if it can be any.</summary>
         public static WiredType? TypeOf(ConnectionMode mode)
         {
@@ -222,7 +232,7 @@ namespace Padoru
                         : "The phone shares its network. Open Padoru on it.");
                 case ConnectionMode.WiFi: return "Waiting for Wi-Fi...\nConnect the phone to the same network, then pick this PC in Padoru on it.";
                 case ConnectionMode.Bluetooth: return "Waiting for Bluetooth...\nOpen Padoru on the phone. The first time, pair it with \"Add a phone\".";
-                case ConnectionMode.Plain: return "Plain controller.\nGames use the phone's own Bluetooth gamepad, so this app stays out of the way.";
+                case ConnectionMode.Plain: return "DirectInput (Plain) controller.\nGames use the phone's own Bluetooth gamepad, so this app stays out of the way.";
                 default: return "Waiting for your phone...\nOpen Padoru on it. This uses whichever connection is set up already.";
             }
         }

@@ -3,7 +3,7 @@ package com.padoru.core
 /**
  * Says when to let go of Bluetooth because something else, such as quick settings, is in front of the app.
  *
- * Some phones (Galaxy S24+, Android 17) can't be a gamepad again until they restart if Bluetooth is switched off while
+ * Some phones can't be a gamepad again until they restart if Bluetooth is switched off while
  * an app is one. By the time Android tells the app, it's too late, so it lets go before the user can reach the switch.
  */
 class BluetoothPause {

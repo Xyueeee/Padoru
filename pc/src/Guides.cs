@@ -33,6 +33,54 @@ namespace Padoru
         }
     }
 
+    /// <summary>
+    /// The phone that came while a <see cref="Guide"/> is open. It stays that one while it's connected in any way, as phones can
+    /// change between their connections for a moment before the new one is steady.
+    /// </summary>
+    sealed class Arrival
+    {
+        /// <summary>How long a phone can be away before it counts as gone. Changing its USB mode can take some seconds.</summary>
+        public const int GoneMs = 5000;
+
+        readonly Guide guide;
+        readonly string[] before;
+        readonly Func<string, string> deviceOf;
+        readonly Func<long> clock;
+        string device;
+        long seen; // When it was connected last.
+
+        /// <param name="before">The connections from when the guide was opened.</param>
+        /// <param name="deviceOf">Which phone a connection belongs to.</param>
+        /// <param name="clock">Milliseconds since any fixed point.</param>
+        public Arrival(Guide guide, string[] before, Func<string, string> deviceOf, Func<long> clock)
+        {
+            this.guide = guide;
+            this.before = before;
+            this.deviceOf = deviceOf;
+            this.clock = clock;
+        }
+
+        /// <summary>What the phone uses now, or used last, or null if nobody came.</summary>
+        public string Connection { get; private set; }
+
+        /// <param name="now">All connections there are.</param>
+        public string Look(string[] now)
+        {
+            if (Connection != null && !now.Contains(Connection))
+            {
+                string other = now.FirstOrDefault(c => deviceOf(c) == device);
+                if (other != null) Connection = other;
+                else if (clock() - seen < GoneMs) return Connection;
+                else Connection = null;
+            }
+            if (Connection == null) Connection = guide.Arrived(before, now);
+            if (Connection == null) return null;
+            device = deviceOf(Connection); // Each time, as it may only say who it is after it connected.
+            seen = clock();
+            return Connection;
+        }
+    }
+
     static class Guides
     {
         const string OpenThere = "Open Padoru on the phone";
@@ -48,7 +96,7 @@ namespace Padoru
                     Mode = ConnectionMode.WiFi, Name = "Wi-Fi", About = "No cable. The phone and this PC need the same network.", Steps = new[]
                     {
                         new GuideStep { Title = OpenThere, Text = "Connect it to the same network as this PC first. Guest networks often don't work.", Picture = "Open" },
-                        new GuideStep { Title = "Pick this PC", Text = "On the phone, tap the text at the top, then Choose PC, then " + pc + ".", Picture = "Pick" },
+                        new GuideStep { Title = "Pick this PC", Text = "On the phone, tap the top of the screen, then PC, then " + pc + ".", Picture = "Pick" },
                         new GuideStep { Title = "Type the code", Text = typeCode, Picture = "Code" },
                     }
                 },
@@ -56,13 +104,13 @@ namespace Padoru
                 {
                     Mode = ConnectionMode.Bluetooth, Name = "Bluetooth", About = "No cable and no network.", Steps = new[]
                     {
-                        new GuideStep { Title = OpenThere, Text = "Tap the text at the top, then Pair a new PC with Bluetooth. Keep Padoru open.", Picture = "Pair" },
+                        new GuideStep { Title = OpenThere, Text = "Tap the top of the screen, then PC, then Pair a new PC with Bluetooth. Keep Padoru open.", Picture = "Pair" },
                         new GuideStep
                         {
                             Title = "Add the phone in Windows", Picture = "Add", Action = GuideAction.Bluetooth,
                             Text = "Open the settings, click Add device, then Bluetooth, and pick the phone. If it was paired before, remove it on both sides first."
                         },
-                        new GuideStep { Title = "Wait for the phone", Text = "Accept on both sides if they ask. If nothing happens, tap the text at the top of Padoru on the phone and pick " + pc + ".", Picture = "Open" },
+                        new GuideStep { Title = "Wait for the phone", Text = "Accept on both sides if they ask. If nothing happens, tap the top of the screen in Padoru, then PC, then " + pc + ".", Picture = "Open" },
                     }
                 },
                 new Guide
@@ -93,7 +141,7 @@ namespace Padoru
                     {
                         new GuideStep { Title = "Plug in the phone", Text = "Then open Padoru on it.", Picture = "Plug" },
                         new GuideStep { Title = "Turn on USB Tethering", Text = "It's in the phone's settings, under hotspot or connection sharing. It turns itself off when you unplug the cable.", Picture = "Tether" },
-                        new GuideStep { Title = "Pick this PC", Text = "On the phone, tap the text at the top of Padoru, then Choose PC, then " + pc + ". " + typeCode, Picture = "Code" },
+                        new GuideStep { Title = "Pick this PC", Text = "In Padoru on the phone, tap the top of the screen, then PC, then " + pc + ". " + typeCode, Picture = "Code" },
                     }
                 },
             };
@@ -125,12 +173,17 @@ namespace Padoru
             new Topic
             {
                 Group = "Connecting", Question = "The phone doesn't find this PC over Wi-Fi", Mode = ConnectionMode.WiFi,
-                Answer = "Connect both to the same network. Guest networks and VPNs often keep them apart. If Windows asked about its firewall, Padoru has to be allowed there."
+                Answer = "Connect both to the same network. Guest networks and VPNs often keep them apart. Padoru only shows up on networks that you called your own, which you can change under Settings, Manage networks, and the phone asks about it too. If Windows asked about its firewall, Padoru has to be allowed there."
+            },
+            new Topic
+            {
+                Group = "Connecting", Question = "Why does Padoru ask about my network?",
+                Answer = "So that this PC and the phone never show up on public or shared networks. Both ask once for each new network, and send nothing there before that. If it's your own, choose Yes. Everywhere else, use Bluetooth or a cable. You can change it here under Settings, Manage networks, and on the phone under Connection, Current network."
             },
             new Topic
             {
                 Group = "Connecting", Question = "When does a phone have to pair again?", Mode = ConnectionMode.WiFi, Step = 1,
-                Answer = "Pairing over Wi-Fi is needed once for each phone and PC. After that, only if the phone was removed here, this PC was unpaired on the phone, or the app's data was cleared. If the phone says that this PC doesn't know it, choose this PC on it again and type the new code here."
+                Answer = "Pairing over Wi-Fi is needed once for each phone and PC. After that, only if the phone was removed here, this PC was unpaired on the phone, or the app's data was cleared. If the phone says that it isn't paired over Wi-Fi, tap that or choose this PC on it and type the new code here."
             },
             new Topic
             {
@@ -209,17 +262,21 @@ namespace Padoru
         {
             if (mode == ConnectionMode.Automatic || connection != null && ModeSync.Of(connection) == mode) return null;
             var what = new Topic { Mode = mode };
+            bool isTethered = connection != null && ModeSync.Of(connection) == ConnectionMode.Tethering;
             string code = isPaired ? "" : " It asks for a code the first time.";
             switch (mode)
             {
                 case ConnectionMode.WiFi:
                     what.Question = "Waiting for Wi-Fi";
-                    what.Answer = "Connect the phone to the same network as this PC, then pick this PC on it." + code;
+                    what.Answer = isTethered ? "Turn off USB Tethering on the phone, as Windows can leave Wi-Fi because of it. Both need the same network."
+                        : "Connect the phone to the same network as this PC, then pick this PC on it." + code;
                     what.Step = isPaired ? 0 : 1;
                     break;
                 case ConnectionMode.WinUsb:
                     what.Question = "Waiting for the cable";
-                    what.Answer = isSetUp ? "Plug in the phone and unlock it." : "This phone needs to be set up for WinUSB first.";
+                    what.Answer = !isSetUp ? "This phone needs to be set up for WinUSB first."
+                        : isTethered ? "Turn off USB Tethering on the phone. If it doesn't connect then, tap its USB notification and choose File transfer."
+                        : "Plug in the phone and unlock it.";
                     what.Step = isSetUp ? 0 : 1;
                     break;
                 case ConnectionMode.Midi:

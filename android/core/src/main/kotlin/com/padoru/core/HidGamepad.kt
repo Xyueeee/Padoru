@@ -86,8 +86,12 @@ object HidGamepad {
     /**
      * For [PC_APP_REPORT_ID]. Also says the mode, in the bits that no button uses, which older versions of the app ignore. The
      * last one says that this phone can answer [ModeSync.BLUETOOTH_WHO], as older ones must not be asked.
+     *
+     * @param mayLeave Asks the app to say nothing until a report without this, as Windows would call a phone that left back to
+     * deliver it. It's in the bits next to the hat, which older versions ignore too.
      */
-    fun encodeForPcApp(state: GamepadState, mode: Mode, isNew: Boolean): ByteArray = encode(state).also {
+    fun encodeForPcApp(state: GamepadState, mode: Mode, isNew: Boolean, mayLeave: Boolean = false): ByteArray = encode(state).also {
+        if (mayLeave) it[2] = (it[2].toInt() or LEAVES).toByte()
         it[1] = (it[1].toInt() or ((mode.ordinal + 1) shl 3) or (if (isNew) 0x40 else 0) or KNOWS_ITSELF).toByte()
     }
 
@@ -102,6 +106,7 @@ object HidGamepad {
     }
 
     private const val KNOWS_ITSELF = 0x80
+    private const val LEAVES = 0x10
 
     private fun axis(value: Float) = (value.coerceIn(-1f, 1f) * 32767).roundToInt()
     private fun trigger(value: Float) = (value.coerceIn(0f, 1f) * 255).roundToInt()

@@ -21,6 +21,8 @@ Xbox controller support.
 - Wired connection through the PC app, without USB debugging
 - Wi-Fi connection through the PC app
 - Switches to the best connection by itself, or stays on the one you choose
+- Stays quiet on networks that aren't your own
+- Setup shown step by step and a help with search, in both apps
 - Dark and light theme in both apps
 
 ## Requirements
@@ -40,7 +42,7 @@ Download the latest version from [Releases](https://github.com/Xyueeee/Padoru/re
 ### Bluetooth
 
 1. Install the APK on the phone and open Padoru.
-2. Wait for **Not connected**, tap it, then tap **Pair a new PC with Bluetooth**. Starting up can take several seconds.
+2. Tap the icons at the top, then **Bluetooth** and **Pair a new PC with Bluetooth**. Starting up can take several seconds.
 3. On the PC, go to **Settings > Bluetooth & devices > Add device > Bluetooth** and pick the phone. Keep Padoru open.
 
 If the phone was already paired with the PC, remove it on both sides first. Windows remembers what a device could do
@@ -63,20 +65,30 @@ It asks for administrator rights at startup. Only WinUSB needs them, so everythi
 - **Settings** has the theme (the same as Windows, dark or light) and can add a **Log** to the menu, which shows what happened since the start.
 - **Help** has answers to common problems, and a search.
 
+![The Controllers page of the PC app](docs/screenshot-pc.png)
+
 ### Wi-Fi
 
+The first time, the phone app shows how to connect step by step. To see it again, tap the icons at the top, then **Help** and **Set up a
+connection**. Help also answers common problems.
+
 1. Connect the phone and the PC to the same network, and run `Padoru.exe` on the PC.
-2. In the phone app, tap the status text at the top and tap **Choose PC**, then pick the PC.
+2. In the phone app, tap the icons at the top, then **PC**, and pick the PC.
 3. The first time, the phone shows a code. Type it in on the PC. After a **Cancel**, pick
    the PC again to retry.
+
+Both apps ask once for each new network whether it's your own, and send nothing there before that. On public or shared
+networks, choose No and use Bluetooth or the cable. You can change it in `Padoru.exe` under **Settings**, **Manage networks**, and in the phone's
+menu under **Current network**. Without the location permission, the phone can't see a network's name, so it can take two networks
+with the same router address for one.
 
 Guest and public networks often stop devices from reaching each other. The phone's hotspot can be used instead.
 
 After pairing, input is signed, so other devices on the network can't send any. It isn't encrypted. The PC keeps its
 list of allowed phones in `%APPDATA%\Padoru`.
 
-To unpair, click the phone in `Padoru.exe` and choose **Remove this phone**, or tap the status text on the phone and choose **Unpair a
-PC**. A phone removed on the PC stays away on every connection, until you tap **This phone was removed on the PC** on it or add it
+To unpair, click the phone in `Padoru.exe` and choose **Remove this phone**, or tap the icons at the top on the phone, then **PC** and **Unpair a
+PC**. A phone removed on the PC stays away on every connection, until you tap **Removed on the PC. Tap to connect again.** on it or add it
 again. Bluetooth pairings are removed in the settings of Windows and Android.
 
 ### Wired
@@ -99,13 +111,13 @@ cable. Once you open Padoru, it connects over Wi-Fi or Bluetooth and then moves 
 
 ### Choosing a connection
 
-Tap the status text on the phone, or pick the phone on the **Controllers** page of `Padoru.exe` and turn off **Switch automatically**. Changing it on one side changes it on the other.
+Tap the icons at the top of the phone app, turn off **Automatic** and choose **Wi-Fi**, **Bluetooth** or **Cable**, or pick the phone on the **Controllers** page of `Padoru.exe` and turn off **Switch automatically**. Changing it on one side changes it on the other.
 
 **Automatic** uses the best connection that's already set up: the cable, then Wi-Fi, then Bluetooth. If one is lost, it
 moves to the next. It only moves up to a better one after 10 seconds without input, so it doesn't interrupt a game. The
 old connection stays in use until the new one works.
 
-Without `Padoru.exe`, only Bluetooth works. **Bluetooth (plain controller)** makes `Padoru.exe` leave the phone alone.
+Without `Padoru.exe`, only Bluetooth works. **DirectInput (Plain)**, under **Bluetooth**, makes `Padoru.exe` leave the phone alone.
 
 ## Known limitations
 
@@ -118,6 +130,18 @@ Without `Padoru.exe`, only Bluetooth works. **Bluetooth (plain controller)** mak
 - The phone can't wake a sleeping PC. Android tells PCs that its Bluetooth gamepads can't, and apps can't change that.
 - With Xbox mode on over Bluetooth, games also see the phone's own gamepad. It stays idle, unless the phone was paired
   before v1.1. In that case games may react twice to each press, until you remove it on both sides and pair again.
+- Windows keeps listing a phone paired over Bluetooth as a controller while it's away, and some games then miss your real
+  controller. `Padoru.exe` hides the phone about 5 seconds after it leaves. Without `Padoru.exe` running, only removing
+  the phone in the Bluetooth settings of Windows helps. A phone that's also connected for something else, such as sound, stays listed.
+  So does one that a running game still holds on to, until the game lets go of it.
+- `Padoru.exe` leaves a phone hidden when it closes, unless that phone last used DirectInput. To use DirectInput with it
+  afterwards, open `Padoru.exe` once.
+- With USB Tethering on, Windows can leave its own Wi-Fi. The phone then stays on the cable even if you choose Wi-Fi, until you
+  turn USB Tethering off.
+- After playing through WinUSB, some phones go to MIDI or charging only by themselves. Apps can't change that.
+- A phone that only uses the cable doesn't notice if it was removed on the PC while Padoru was closed on it. Add it again there.
+- On some phones, Bluetooth can get stuck until a restart if something other than you switches it off
+  during a game, for example a routine. Switching it off in quick settings is fine.
 
 ## How it works
 
@@ -132,7 +156,7 @@ Phone app ──Bluetooth HID──> Windows ──> games that accept any gamep
 | [`android/core`](android/core) | Controller logic in plain Kotlin: layout, touch handling, choosing the connection, and the message formats |
 | [`android/app`](android/app) | The Android app: controller screen, Bluetooth, Wi-Fi and USB |
 | [`pc`](pc) | `Padoru.exe`, the Windows app for Xbox mode, Wi-Fi and USB |
-| [`docs`](docs) | The logo and the screenshot |
+| [`docs`](docs) | The logo and the screenshots |
 
 The phone's report format is defined in
 [`HidGamepad.kt`](android/core/src/main/kotlin/com/padoru/core/HidGamepad.kt) and read by

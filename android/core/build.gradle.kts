@@ -14,5 +14,7 @@ kotlin {
 }
 
 dependencies {
+    compileOnly("org.json:json:20250517") // Android has an older one built in, so only use what that has too.
+    testImplementation("org.json:json:20250517")
     testImplementation("junit:junit:4.13.2")
 }

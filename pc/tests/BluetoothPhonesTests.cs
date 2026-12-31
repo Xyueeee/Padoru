@@ -21,6 +21,8 @@ namespace Padoru
             public readonly List<byte> Told = new List<byte>();
             public Action<Phone> EachTime = delegate { };
             public int ToGames, ToPc;
+            public byte Kind; // What it says about itself. 0x20 from v1.4 on.
+            public readonly List<int> Players = new List<int>();
 
             public bool IsPrivate { get; set; }
             public byte? Message { get; set; }
@@ -47,11 +49,12 @@ namespace Padoru
                         if (theirs == Mode) IsNew = false;
                         else if (!IsNew) Mode = theirs;
                     }
+                    else if ((Kind & 0x20) != 0 && said >= 0x50 && said <= 0x54) Players.Add(said - 0x50);
                     else ClaimedMs = said == 1 || Id != null && said >= 0x40 && said < 0x44 ? Now : -9999;
                     isAnswer = SaysMode && Mode == ConnectionMode.Plain;
                 }
                 if (IsGone) return null;
-                if (isAsked) return Identity(Id);
+                if (isAsked) return Identity(Id, Kind);
                 bool isClaimed = Now - ClaimedMs < 3000 && !(SaysMode && Mode == ConnectionMode.Plain);
                 if (!isClaimed) ToGames++;
                 if (!isClaimed && !isAnswer) return IsPrivate ? null : Report(0);
@@ -59,12 +62,12 @@ namespace Padoru
                 return Report(SaysMode ? ((int)Mode + 1) << 3 | (IsNew ? 0x40 : 0) | (Id == null ? 0 : 0x80) : 0);
             }
 
-            static byte[] Identity(string id)
+            static byte[] Identity(string id, byte kind)
             {
                 byte[] bytes = Hex.Parse(id);
                 byte sum = 0x5a;
                 foreach (byte b in bytes) sum ^= b;
-                return new byte[] { 1, 0, 0x80 }.Concat(bytes).Concat(new byte[] { sum, 0, 0 }).ToArray();
+                return new byte[] { 1, 0, 0x80 }.Concat(bytes).Concat(new byte[] { sum, kind, 0 }).ToArray();
             }
 
             public void Tell(byte message) { Told.Add(message); }
@@ -81,6 +84,7 @@ namespace Padoru
             public Func<long, bool> IsRefused = delegate { return false; };
             public readonly HashSet<string> From = new HashSet<string>(); // Which phones the input counted for.
             public bool SawIdentity;
+            public Func<long, int> Player = delegate { return 1; };
 
             public Run1(ConnectionMode mode, bool isNew = false)
             {
@@ -102,7 +106,7 @@ namespace Padoru
                         From.Add(Book.DeviceOf(c));
                         SawIdentity |= ModeSync.IdentityOf(r) != null;
                     },
-                    () => IsRefused(phone.Now), () => phone.Now >= end, () => phone.Now);
+                    () => IsRefused(phone.Now), () => phone.Now >= end, () => phone.Now, () => new Feedback(Player(phone.Now)));
                 return this;
             }
         }
@@ -156,6 +160,32 @@ namespace Padoru
             phone = new Phone { Id = id };
             new Run1(ConnectionMode.Automatic) { IsRefused = now => now > 2000 }.For(phone, 9000);
             check("one that has no place hears why", ModeSync.BluetoothFull, phone.Told.Last());
+        }
+
+        static void Numbers(Action<string, object, object> check)
+        {
+            const string id = "0a1b2c3d4e5f6071";
+            var phone = new Phone { Id = id, Kind = 0x22 };
+            var run = new Run1(ConnectionMode.Automatic) { Player = now => now < 3000 ? 1 : 2 }.For(phone, 8000);
+            check("a phone hears its player number, and a new one", "1 2", string.Join(" ", phone.Players.Distinct()));
+            check("again and again, but not all the time", true, phone.Players.Count >= 6 && phone.Players.Count <= 10);
+            check("while its input goes on", "True True", (run.Reports > 70) + " " + (phone.ToGames < 5));
+
+            foreach (byte kind in new byte[] { 0x02, 0x01, 0x12, 0 })
+            {
+                phone = new Phone { Id = id, Kind = kind };
+                run = new Run1(ConnectionMode.Automatic).For(phone, 8000);
+                check("v1.3 never gets one, as it would stop talking, kind " + kind, "False True", phone.Told.Any(t => t >= 0x50) + " " + (phone.ToGames < 5));
+            }
+            phone = new Phone();
+            new Run1(ConnectionMode.Automatic).For(phone, 8000);
+            check("nor does v1.2", false, phone.Told.Any(t => t >= 0x50));
+            phone = new Phone { Id = id, Kind = 0x22, Mode = ConnectionMode.Plain };
+            new Run1(ConnectionMode.Plain).For(phone, 8000);
+            check("nor a plain controller, which has none", 0, phone.Players.Count);
+            phone = new Phone { Id = id, Kind = 0x22 };
+            run = new Run1(ConnectionMode.WiFi, true).For(phone, 6000);
+            check("a new choice still reaches it", "WiFi False", phone.Mode + " " + run.Book.Find(id).Modes.IsNew);
         }
 
         public static void Run(Action<string, object, object> check)
@@ -221,6 +251,7 @@ namespace Padoru
             check("so is one that Windows says is gone", "Silent gone", new Run1(ConnectionMode.Automatic).For(phone, 9000).End + " gone");
 
             WhoIsThere(check);
+            Numbers(check);
 
             check("addresses", "True False False False", string.Join(" ",
                 new[] { "0a1b2c3d4e5f", "000000000000", "", "not an address" }.Select(PhonePad.IsAddress)));
