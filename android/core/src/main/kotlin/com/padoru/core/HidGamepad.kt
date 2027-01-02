@@ -99,10 +99,11 @@ object HidGamepad {
      * The answer to [ModeSync.BLUETOOTH_WHO], also for [PC_APP_REPORT_ID]. It has no mode, which tells it from input.
      * @param phoneId The one that the other connections use, in hex.
      * @param kind See [ModeSync.kind].
+     * @param times See [PressTimes.said]. Older versions of the PC app ignore it.
      */
-    fun identity(phoneId: String, kind: Byte): ByteArray {
+    fun identity(phoneId: String, kind: Byte, times: ByteArray): ByteArray {
         val id = phoneId.chunked(2).map { it.toInt(16) }
-        return bytes(0, KNOWS_ITSELF, *id.toIntArray(), id.fold(0x5a) { sum, byte -> sum xor byte }, kind.toInt(), 0)
+        return bytes(times[0].toInt(), KNOWS_ITSELF, *id.toIntArray(), id.fold(0x5a) { sum, byte -> sum xor byte }, kind.toInt(), times[1].toInt())
     }
 
     private const val KNOWS_ITSELF = 0x80

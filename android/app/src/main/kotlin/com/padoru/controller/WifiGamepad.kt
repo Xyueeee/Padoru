@@ -21,6 +21,7 @@ import com.padoru.core.NetworkBook
 import com.padoru.core.NetworkBook.Trust
 import com.padoru.core.Networks
 import com.padoru.core.PairingKey
+import com.padoru.core.PressTimes
 import com.padoru.core.ReportPacer
 import com.padoru.core.Secrets
 import com.padoru.core.Tries
@@ -197,6 +198,7 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
     private var askedMs = 0L
     private var isSending = false
     private var latest = GamepadState()
+    private val presses = PressTimes()
     private var pacer = newPacer()
 
     /** Only after the user picks a PC, so nothing on the network can replace a saved key by itself. */
@@ -258,9 +260,10 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
         }
     }
 
-    override fun send(state: GamepadState) {
+    override fun send(state: GamepadState, touchedMs: Long) {
         worker.post {
             latest = state
+            presses.held(state, touchedMs)
             flush()
         }
     }
@@ -496,6 +499,7 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
                 }
             is Message.Welcome -> welcome(message, from)
             is Message.Mode -> hear(message)
+            is Message.Question -> if (isGenuine(message)) transmit(WifiProtocol.answer(phoneId, session ?: return, ++counter, message.number, presses.said(), sessionKey), from)
             is Message.Feedback -> if (isGenuine(message)) main.post { onFeedback?.invoke(message.feedback) }
         }
     }
@@ -661,6 +665,7 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
             transmit(WifiProtocol.input(phoneId, session, ++counter, latest, sessionKey), address)
             // Counts as sent even if it failed, since the state goes out again shortly anyway.
             pacer.sent(latest, now)
+            presses.sent()
         }
         worker.postDelayed(flushRunnable, pacer.delayFor(latest, now))
     }

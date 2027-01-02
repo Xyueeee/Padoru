@@ -31,4 +31,12 @@ class ReportPacerTest {
         assertEquals(0L, pacer.delayFor(idle.copy(dpad = Dpad.UP), 1001))
         assertEquals(0L, pacer.delayFor(idle.copy(rightTrigger = 1f), 1001))
     }
+
+    /** They move as much as sticks do, so they'd queue up over Bluetooth too. */
+    @Test fun `a trigger waits in between, but not at its ends`() {
+        fun wait(from: Float, to: Float) = ReportPacer(intervalMs = 8, repeatMs = 100).run { sent(idle.copy(leftTrigger = from), 1000); delayFor(idle.copy(leftTrigger = to), 1003) }
+        assertEquals(5L, wait(0.3f, 0.4f))
+        assertEquals(5L, wait(0.99f, 0.01f))
+        for ((from, to) in listOf(0f to 0.01f, 0.01f to 0f, 0.99f to 1f, 1f to 0.99f, 0f to 1f, 1f to 0f)) assertEquals("$from to $to", 0L, wait(from, to))
+    }
 }

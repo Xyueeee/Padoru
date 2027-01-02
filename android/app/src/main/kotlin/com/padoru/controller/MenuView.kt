@@ -1,34 +1,45 @@
 package com.padoru.controller
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.RadioButton
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import com.padoru.core.Lights
 import com.padoru.core.Page
+import com.padoru.core.Profile
+import com.padoru.core.Profiles
+import kotlin.math.ceil
 
 /** What's at the end of a row. */
 enum class End { NONE, ARROW, CHOSEN, NOT_CHOSEN, ON, OFF }
@@ -40,7 +51,13 @@ enum class End { NONE, ARROW, CHOSEN, NOT_CHOSEN, ON, OFF }
  * @property color Of the icon and the [detail], or of the whole text of a note.
  * @property isDim Whether it can't work right now. The [detail] says why, so that stays readable.
  * @property isNote Whether it's only text, without a line below.
+ * @property preview A layout to draw in place of the icon.
  * @property isText Whether that's what the page is about, so that it's easy to read.
+ * @property isName Whether the [title] is a name, so that it stays on one line. Anything to read isn't.
+ * @property hasIcons Whether to draw names in brackets in the [title] as icons, such as [save] for ic_save.
+ * @property isPassing Whether this note is only there because of how things are set right now, so that it stands out from those that always are.
+ * @property isMarked Whether it stands out, as it was picked elsewhere.
+ * @property buttons More that can be done with it, as icons before the [end].
  * @property status How it's going, below the [detail]. Null if there's nothing to say.
  * @property statusColor Of the [status], so that it doesn't look like a part of the [detail].
  */
@@ -55,8 +72,14 @@ data class Row(
     val isNote: Boolean = false,
     val isDim: Boolean = false,
     val isText: Boolean = false,
+    val isName: Boolean = false,
+    val hasIcons: Boolean = false,
+    val isPassing: Boolean = false,
     val status: String? = null,
     val statusColor: Int = R.color.text,
+    val preview: Profile? = null,
+    val isMarked: Boolean = false,
+    val buttons: List<Row> = emptyList(),
 ) {
     var onTap: (() -> Unit)? = null
 
@@ -71,10 +94,10 @@ class MenuView(context: Context, private val onOpen: (Page) -> Unit, onBack: () 
         textSize = 20f
         typeface = MEDIUM
         setTextColor(context.getColor(R.color.text))
-        maxLines = 1
+        keepOnOneLine()
         isAccessibilityHeading = true
     }
-    private val sections = mapOf(Page.CONNECTION to (R.drawable.ic_wifi to R.string.connection), Page.SETTINGS to (R.drawable.ic_settings to R.string.settings), Page.HELP to (R.drawable.ic_help to R.string.help))
+    private val sections = mapOf(Page.CONNECTION to (R.drawable.ic_wifi to R.string.connection), Page.LAYOUT to (R.drawable.ic_layout to R.string.layout), Page.MACROS to (R.drawable.ic_macro to R.string.macros), Page.SETTINGS to (R.drawable.ic_settings to R.string.settings), Page.HELP to (R.drawable.ic_help to R.string.help))
         .map { (page, look) -> page to RowView(context, isSection = true).also { it.show(Row(page, context.getString(look.second), icon = look.first).onTap { onOpen(page) }) } }
     private val rows = column()
     private val scroll = ScrollView(context).apply { addView(rows) }
@@ -86,19 +109,7 @@ class MenuView(context: Context, private val onOpen: (Page) -> Unit, onBack: () 
         visibility = GONE
         setOnClickListener { search.setText("") }
     }
-    private val search: EditText = EditText(context).apply {
-        hint = context.getString(R.string.search)
-        textSize = 16f
-        setTextColor(context.getColor(R.color.text))
-        setHintTextColor(context.getColor(R.color.soft))
-        isSingleLine = true
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        // Or the keyboard would take the whole screen when the phone lies on its side.
-        imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
-        background = GradientDrawable().apply {
-            cornerRadius = 6 * dp
-            setColor(context.getColor(R.color.fill))
-        }
+    private val search: EditText = textField(context, R.string.search, EditorInfo.IME_ACTION_SEARCH).apply {
         setPadding(px(12), 0, px(48), 0)
         compoundDrawablePadding = px(12)
         setCompoundDrawablesRelative(context.getDrawable(R.drawable.ic_search)?.apply { setBounds(0, 0, px(20), px(20)); setTint(context.getColor(R.color.soft)) }, null, null, null)
@@ -113,12 +124,18 @@ class MenuView(context: Context, private val onOpen: (Page) -> Unit, onBack: () 
         })
         setOnEditorActionListener { _, _, _ -> hideKeyboard(); true }
     }
+    private val nameField = nameField(context, R.string.layout_name, { onName(it) }) { onNameDone() }.apply { visibility = GONE }
+
+    /** For [Page.RENAME]: what the name is before, each change to it, and that it's done. */
+    var nameBefore: () -> String = { "" }
+    var onName: (String) -> Unit = {}
+    var onNameDone: () -> Unit = {}
     private val searchBar = FrameLayout(context).apply {
         addView(search, LayoutParams(MATCH, px(48)))
         addView(clear, LayoutParams(px(48), px(48), Gravity.END))
         visibility = GONE
     }
-    private val header = bar(R.drawable.ic_close, R.string.close, title, onClose)
+    private val header = titleBar(context, R.drawable.ic_close, R.string.close, title, onClose)
     private val name = TextView(context).apply {
         textSize = 18f
         typeface = MEDIUM
@@ -127,20 +144,21 @@ class MenuView(context: Context, private val onOpen: (Page) -> Unit, onBack: () 
     }
 
     /** Only goes back within the right half. The one at the top closes the menu. */
-    private val nameBar = bar(R.drawable.ic_back, R.string.back, name, onBack).apply { visibility = GONE }
+    private val nameBar = titleBar(context, R.drawable.ic_back, R.string.back, name, onBack).apply { visibility = GONE }
+    private val pagesView = ScrollView(context)
     private val content = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         addView(header, LinearLayout.LayoutParams(MATCH, px(HEADER_DP)))
         val pages = column().apply { for ((_, view) in sections) addView(view) }
         val below = LinearLayout(context).apply {
-            // Wide enough for the words with large text, but never more than a third.
-            addView(ScrollView(context).apply { addView(pages) }, LinearLayout.LayoutParams(0, MATCH, 3f))
+            addView(pagesView.apply { addView(pages) }, LinearLayout.LayoutParams(0, MATCH))
             val right = column().apply {
                 addView(nameBar, LinearLayout.LayoutParams(MATCH, LinearLayout.LayoutParams.WRAP_CONTENT))
                 addView(searchBar, LinearLayout.LayoutParams(MATCH, px(48)).apply { bottomMargin = px(4) })
+                addView(nameField, LinearLayout.LayoutParams(MATCH, px(48)).apply { bottomMargin = px(4) })
                 addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
             }
-            addView(right, LinearLayout.LayoutParams(0, MATCH, 7f).apply { marginStart = px(24) })
+            addView(right, LinearLayout.LayoutParams(0, MATCH, 1f).apply { marginStart = px(24) })
         }
         addView(below, LinearLayout.LayoutParams(MATCH, 0, 1f))
     }
@@ -152,11 +170,20 @@ class MenuView(context: Context, private val onOpen: (Page) -> Unit, onBack: () 
     init {
         setBackgroundColor(context.getColor(R.color.background))
         isClickable = true // Or touches would reach the controller below.
+        isFocusable = false // Only what's in it, or a keyboard would mark all of it.
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(content, LayoutParams(MATCH, MATCH))
         addView(lightsView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
         lightsView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> lightsView.translationY = px(HEADER_DP) / 2 - lightsView.iconY }
         visibility = GONE
+    }
+
+    /** The list of pages takes a third, or what its words need with large text, as they'd be split otherwise. */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val room = MeasureSpec.getSize(widthMeasureSpec) - content.paddingLeft - content.paddingRight - px(24)
+        val needed = sections.maxOf { (_, view) -> view.neededWidth }
+        pagesView.layoutParams.width = (room * 3 / 10).coerceAtLeast(needed).coerceAtMost(room / 2)
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
@@ -173,10 +200,6 @@ class MenuView(context: Context, private val onOpen: (Page) -> Unit, onBack: () 
         return insets
     }
 
-    @Suppress("DEPRECATION") // The replacement needs Android 11.
-    private fun keyboardOf(insets: WindowInsets) =
-        if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.ime()).bottom else insets.systemWindowInsetBottom
-
     fun showLights(lights: Lights, player: Int) = lightsView.show(lights, player)
 
     /**
@@ -186,7 +209,10 @@ class MenuView(context: Context, private val onOpen: (Page) -> Unit, onBack: () 
     fun show(page: Page, section: Page, title: String, name: String, new: List<Row>) {
         if (visibility != VISIBLE) visibility = VISIBLE
         if (this.title.text.toString() != title) this.title.text = title
-        if (this.name.text.toString() != name) this.name.text = name
+        if (this.name.text.toString() != name) {
+            this.name.keepOnOneLine(page != Page.ANSWER)
+            this.name.text = name
+        }
         if (page != this.page) {
             places[this.page] = scroll.scrollY
             // Going back leads to where the user was, and anything else starts at the top.
@@ -194,10 +220,15 @@ class MenuView(context: Context, private val onOpen: (Page) -> Unit, onBack: () 
             this.page = page
             rows.removeAllViews()
             scroll.scrollTo(0, 0)
-            if (place > 0) scroll.post { scroll.scrollTo(0, place) }
+            if (place > 0) scroll.post { if (page == this.page) scroll.scrollTo(0, place) }
             if (page != Page.HELP) hideKeyboard() // Before the search is hidden, as it loses the focus then.
             nameBar.visibility = if (page == section) GONE else VISIBLE
             searchBar.visibility = if (page == Page.HELP) VISIBLE else GONE
+            nameField.visibility = if (page == Page.RENAME) VISIBLE else GONE
+            if (page == Page.RENAME) {
+                nameField.setText(nameBefore())
+                nameField.setSelection(nameField.length())
+            }
             accessibilityPaneTitle = name
         }
         for ((which, view) in sections) view.isSelected = which == section
@@ -214,22 +245,9 @@ class MenuView(context: Context, private val onOpen: (Page) -> Unit, onBack: () 
     }
 
     private fun hideKeyboard() {
-        if (!search.hasFocus()) return
-        search.clearFocus()
-        context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
-    }
-
-    private fun bar(icon: Int, description: Int, text: TextView, onTap: () -> Unit) = LinearLayout(context).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        val button = ImageButton(context).apply {
-            setImageResource(icon)
-            imageTintList = ColorStateList.valueOf(context.getColor(R.color.text))
-            background = touchable(context, null)
-            contentDescription = context.getString(description)
-            setOnClickListener { onTap() }
-        }
-        addView(button, LinearLayout.LayoutParams(px(48), px(48)))
-        addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = px(8) })
+        val field = listOf(search, nameField).find { it.hasFocus() } ?: return
+        field.clearFocus()
+        hideKeyboard(field)
     }
 
     private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -242,6 +260,21 @@ class MenuView(context: Context, private val onOpen: (Page) -> Unit, onBack: () 
     }
 }
 
+/** How much of the lower edge it takes. */
+@Suppress("DEPRECATION") // The replacement needs Android 11.
+fun keyboardOf(insets: WindowInsets) =
+    if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.ime()).bottom else insets.systemWindowInsetBottom
+
+private fun keyboard(of: View) = of.context.getSystemService(InputMethodManager::class.java)
+
+fun showKeyboard(field: View) {
+    keyboard(field).showSoftInput(field, 0)
+}
+
+fun hideKeyboard(field: View) {
+    keyboard(field).hideSoftInputFromWindow(field.windowToken, 0)
+}
+
 /** Shows these in a list of [RowView]s. */
 fun LinearLayout.show(rows: List<Row>) {
     while (childCount > rows.size) removeViewAt(childCount - 1)
@@ -251,7 +284,31 @@ fun LinearLayout.show(rows: List<Row>) {
     }
 }
 
+/** Only makes the rows that are in view. */
+class RowList(context: Context) : ListView(context) {
+    private var rows = emptyList<Row>()
+    private val all = object : BaseAdapter() {
+        override fun getCount() = rows.size
+        override fun getItem(at: Int) = rows[at]
+        override fun getItemId(at: Int) = at.toLong()
+        override fun getView(at: Int, old: View?, parent: ViewGroup) = (old as? RowView ?: RowView(context, isSection = false)).apply { show(rows[at]) }
+    }
+
+    init {
+        divider = null
+        selector = ColorDrawable(Color.TRANSPARENT) // The rows light up by themselves.
+        itemsCanFocus = true
+        adapter = all
+    }
+
+    fun show(new: List<Row>) {
+        rows = new
+        all.notifyDataSetChanged()
+    }
+}
+
 val MEDIUM: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+val ITALIC: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
 
 /** Lights up under a finger, and shows where a keyboard is. */
 fun touchable(context: Context, fill: Int?): RippleDrawable {
@@ -262,19 +319,83 @@ fun touchable(context: Context, fill: Int?): RippleDrawable {
     return RippleDrawable(ColorStateList.valueOf(context.getColor(R.color.line)), fill?.let { shape(context.getColor(it)) }, shape(-1))
 }
 
+/** @param name What it's for, also shown while it's empty. */
+fun textField(context: Context, name: Int, action: Int) = EditText(context).apply {
+    hint = context.getString(name)
+    textSize = 16f
+    setTextColor(context.getColor(R.color.text))
+    setHintTextColor(context.getColor(R.color.soft))
+    isSingleLine = true
+    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    // Or the keyboard would take the whole screen when the phone lies on its side.
+    imeOptions = action or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+    background = GradientDrawable().apply {
+        cornerRadius = 6 * resources.displayMetrics.density
+        setColor(context.getColor(R.color.fill))
+    }
+}
+
+/** @param name What gets the name, also shown while it's empty. */
+fun nameField(context: Context, name: Int, onChange: (String) -> Unit, onDone: () -> Unit) = textField(context, name, EditorInfo.IME_ACTION_DONE).apply {
+    val side = (12 * resources.displayMetrics.density).toInt()
+    setPadding(side, 0, side, 0)
+    minHeight = 4 * side
+    filters = arrayOf(InputFilter.LengthFilter(Profiles.LONGEST))
+    addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) = Unit
+        override fun afterTextChanged(text: Editable) = onChange(text.toString())
+    })
+    setOnEditorActionListener { _, _, _ -> onDone(); true }
+}
+
+/** Its name shows up when it's held. */
+fun iconButton(context: Context, icon: Int, name: String, onTap: () -> Unit) = ImageButton(context).apply {
+    setImageResource(icon)
+    imageTintList = ColorStateList.valueOf(context.getColor(R.color.text))
+    background = touchable(context, null)
+    contentDescription = name
+    tooltipText = name
+    setOnClickListener { onTap() }
+}
+
+/** Longer text moves through the line. If Android's switch for animations is off, it gets more lines instead, so that all of it can be read. */
+fun TextView.keepOnOneLine(isOn: Boolean = true) {
+    val moves = isOn && ValueAnimator.areAnimatorsEnabled()
+    if (isSingleLine == moves) return
+    isSingleLine = moves
+    ellipsize = if (moves) TextUtils.TruncateAt.MARQUEE else null
+    marqueeRepeatLimit = -1
+    isHorizontalFadingEdgeEnabled = moves
+    isSelected = moves // It only moves then.
+}
+
+/** A button and the name of what's below. */
+fun titleBar(context: Context, icon: Int, description: Int, title: TextView, onTap: () -> Unit) = LinearLayout(context).apply {
+    fun px(value: Int) = (value * resources.displayMetrics.density).toInt()
+    gravity = Gravity.CENTER_VERTICAL
+    addView(iconButton(context, icon, context.getString(description), onTap), LinearLayout.LayoutParams(px(48), px(48)))
+    addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = px(8) })
+}
+
 /** @param isSection Whether it's in the list of pages, where rows are smaller and one is marked. */
 private class RowView(context: Context, private val isSection: Boolean) : LinearLayout(context) {
     private val dp = resources.displayMetrics.density
     private val icon = ImageView(context)
+    private val preview = PreviewView(context)
     private val title = TextView(context).apply { typeface = MEDIUM }
     private val detail = TextView(context).apply { textSize = 13f }
     private val status = TextView(context).apply {
         textSize = 13f
         setPadding(0, px(4), 0, 0)
     }
+    private val buttons = LinearLayout(context)
     private val end = EndView(context)
     private val line = Paint().apply { color = context.getColor(R.color.line) }
     private var shown: Row? = null
+
+    /** The same as what's shown, but maybe with something else to do. */
+    private var latest: Row? = null
     private var onTap: (() -> Unit)? = null
 
     init {
@@ -282,6 +403,7 @@ private class RowView(context: Context, private val isSection: Boolean) : Linear
         gravity = Gravity.CENTER_VERTICAL
         setPadding(px(12), px(if (isSection) 8 else 10), px(12), px(if (isSection) 8 else 10))
         addView(icon, LayoutParams(px(if (isSection) 20 else 24), px(if (isSection) 20 else 24)).apply { marginEnd = px(16) })
+        if (!isSection) addView(preview, LayoutParams(px(88), px(40)).apply { marginEnd = px(16) })
         val text = LinearLayout(context).apply {
             orientation = VERTICAL
             addView(title)
@@ -289,16 +411,21 @@ private class RowView(context: Context, private val isSection: Boolean) : Linear
             addView(status)
         }
         addView(text, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        addView(buttons)
         addView(end, LayoutParams(px(44), px(24)).apply { marginStart = px(12) })
         setWillNotDraw(false)
         if (isSection) setSelected(false)
     }
+
+    /** For the title in one line. Only right for sections. */
+    val neededWidth get() = ceil(title.paint.measureText(title.text.toString())).toInt() + px(20 + 16 + 2 * 12 + 2)
 
     fun show(row: Row) {
         val before = shown
         // Another row took this place while a finger was on it, so the tap isn't meant for that.
         if (before != null && before.key != row.key && isPressed) isPressed = false
         onTap = row.onTap
+        latest = row
         // Only if it's new, as screen readers are told about each change.
         if (isClickable != (row.onTap != null)) {
             isClickable = row.onTap != null
@@ -311,9 +438,13 @@ private class RowView(context: Context, private val isSection: Boolean) : Linear
             icon.setImageResource(row.icon)
             icon.imageTintList = ColorStateList.valueOf(context.getColor(if (isSection) sectionColor(isSelected) else row.iconColor))
         }
-        title.text = row.title
+        preview.visibility = if (row.preview == null) GONE else VISIBLE
+        row.preview?.let(preview::show)
+        title.keepOnOneLine(row.isName)
+        title.text = if (row.hasIcons) withIcons(context, row.title) else row.title
         title.textSize = if (row.isNote && !row.isText) 14f else 16f
-        title.typeface = if (row.isText) Typeface.DEFAULT else MEDIUM
+        title.setLineSpacing(if (row.hasIcons) 6 * dp else 0f, 1f) // The icons are as high as a line.
+        title.typeface = if (row.isPassing) ITALIC else if (row.isText) Typeface.DEFAULT else MEDIUM
         title.setTextColor(context.getColor(if (row.isText) R.color.text else if (row.isNote) row.color else if (isSection) sectionColor(isSelected) else if (row.isDim) R.color.light_off else R.color.text))
         detail.text = row.detail
         detail.visibility = if (row.detail == null) GONE else VISIBLE
@@ -321,9 +452,21 @@ private class RowView(context: Context, private val isSection: Boolean) : Linear
         status.text = row.status
         status.visibility = if (row.status == null) GONE else VISIBLE
         status.setTextColor(context.getColor(row.statusColor))
+        if (before?.buttons.orEmpty() != row.buttons) {
+            while (buttons.childCount > row.buttons.size) buttons.removeViewAt(buttons.childCount - 1)
+            for ((i, it) in row.buttons.withIndex()) {
+                if (i >= buttons.childCount) buttons.addView(iconButton(context, it.icon ?: continue, it.title) { latest?.buttons?.getOrNull(i)?.onTap?.invoke() }, LayoutParams(px(40), px(44)))
+                buttons.getChildAt(i).isEnabled = !it.isDim
+                (buttons.getChildAt(i) as ImageView).imageTintList = ColorStateList.valueOf(context.getColor(if (it.isDim) R.color.light_off else R.color.soft))
+            }
+        }
+        (end.layoutParams as LayoutParams).run {
+            width = px(if (row.buttons.isEmpty()) 44 else 24)
+            marginStart = px(if (row.buttons.isEmpty()) 12 else 4)
+        }
         end.show(row.end)
         minimumHeight = px(if (row.isNote && row.onTap == null) 0 else if (isSection) 44 else 56)
-        if (!isSection) background = if (row.onTap == null) null else touchable(context, null)
+        if (!isSection) background = if (row.onTap == null) null else touchable(context, if (row.isMarked) R.color.fill else null)
         invalidate()
     }
 

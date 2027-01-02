@@ -174,6 +174,7 @@ namespace Padoru
                 return ModeSync.HearsFeedback(said) + " " + ModeSync.WantsBack(said) + " " + (ModeSync.IsTablet(said) == null ? "-" : ModeSync.IsTablet(said).ToString());
             })));
             who[5] ^= 1;
+            check("also with the times for the latency test, in its first and last byte", "0a1b2c3d4e5f6072", ModeSync.IdentityOf(Hex.Parse("0134800a1b2c3d4e5f6072590012")));
             check("not if that got damaged", true, ModeSync.IdentityOf(who) == null);
             check("and input isn't that", true, ModeSync.IdentityOf(Hex.Parse("0107f80a1b2c3d4e5f6072590000")) == null);
             check("nor from an older app", true, ModeSync.IdentityOf(new byte[14]) == null);

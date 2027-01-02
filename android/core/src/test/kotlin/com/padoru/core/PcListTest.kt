@@ -25,6 +25,18 @@ class PcListTest {
         assertEquals(listOf("A w", "A b", "A b"), merge(listOf("A"), listOf("A", "A")))
     }
 
+    @Test fun `a PC that got a new id shows once`() {
+        // Such as after Windows was installed again. "!" is there now, "*" is the one that the user picked.
+        fun shown(vararg pcs: String) = PcList.withoutOld(pcs.toList(), { it.trimEnd('!', '*').dropLast(1) }, { '!' in it }, { '*' in it })
+        assertEquals(listOf("PC2!"), shown("PC1", "PC2!"))
+        assertEquals("even if the old one is picked", listOf("PC2!"), shown("PC1*", "PC2!"))
+        assertEquals("neither is there", listOf("PC2*"), shown("PC1", "PC2*"))
+        assertEquals("large and small letters", listOf("pc2!"), shown("PC1", "pc2!"))
+        assertEquals("both are there, so they're two", listOf("PC1!", "PC2!*"), shown("PC1!", "PC2!*"))
+        assertEquals("other names", listOf("A1", "B1!", "C1*"), shown("A1", "B1!", "C1*"))
+        assertEquals("nothing tells which one", listOf("PC1", "PC2"), shown("PC1", "PC2"))
+    }
+
     @Test fun `only one PC is in charge`() {
         for (mode in listOf(Mode.AUTOMATIC, Mode.WINUSB, Mode.MIDI, Mode.TETHERING)) assertEquals("cable", PcList.inCharge(mode, "cable", "picked"))
         for (mode in listOf(Mode.WIFI, Mode.BLUETOOTH, Mode.PLAIN)) assertEquals("picked", PcList.inCharge(mode, "cable", "picked"))

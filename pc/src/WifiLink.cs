@@ -29,7 +29,7 @@ namespace Padoru
             public EndPoint Address;
             public string Id; // What others know it by, which says whether it's on a cable.
             public long LastInput, LastSeen, LastWelcome;
-            public Feedback Told;
+            public readonly Teller Teller = new Teller();
             public bool Silent = true; // Connected phones can also just say which mode they're in.
         }
 
@@ -40,6 +40,7 @@ namespace Padoru
         readonly Action<string, byte[]> onReport;
         readonly Func<string, byte[]> stateFor;
         readonly Func<string, Feedback> feedbackFor;
+        readonly Latency latency;
         Socket socket; // Only used by the thread.
         readonly Thread thread;
         readonly Stopwatch clock = Stopwatch.StartNew();
@@ -58,9 +59,11 @@ namespace Padoru
         /// <param name="onReport">Called with a phone's id and its report, or null once it goes quiet.</param>
         /// <param name="stateFor">What to tell the phone on this connection about its mode.</param>
         /// <param name="feedbackFor">What to tell it about its virtual controller.</param>
+        /// <param name="latency">Asks the phone that it tests.</param>
         /// <param name="book">Says which networks it may use.</param>
-        public WifiLink(string pcId, WifiHost host, NetworkBook book, Action<string, byte[]> onReport, Func<string, byte[]> stateFor, Func<string, Feedback> feedbackFor)
+        public WifiLink(string pcId, WifiHost host, NetworkBook book, Action<string, byte[]> onReport, Func<string, byte[]> stateFor, Func<string, Feedback> feedbackFor, Latency latency)
         {
+            this.latency = latency;
             this.feedbackFor = feedbackFor;
             this.stateFor = stateFor;
             this.pcId = pcId;
@@ -127,10 +130,12 @@ namespace Padoru
                         }
                         host.Expire();
                     }
+                    foreach (var pair in phones) Tell(pair.Key, pair.Value, now, false); // Every time, or rumble would come late.
                     EndPoint from = new IPEndPoint(IPAddress.Any, 0);
                     int size;
                     try
                     {
+                        if (!socket.Poll((phones.Count > 0 ? Teller.LookMs : TickMs) * 1000, SelectMode.SelectRead)) continue;
                         size = socket.ReceiveFrom(buffer, ref from);
                     }
                     catch (SocketException e)
@@ -176,6 +181,7 @@ namespace Padoru
                 phone.Address = from;
             }
             phone.LastSeen = clock.ElapsedMilliseconds;
+            if (message.Answer != null) latency.Answered(phone.Id, message.Answer[0], message.Answer[1], message.Answer[2]);
             if (report == null) return;
             phone.LastInput = phone.LastSeen;
             phone.Silent = false;
@@ -215,13 +221,7 @@ namespace Padoru
                     continue;
                 }
                 bool isDue = now - phone.LastWelcome >= WelcomeMs;
-                Feedback feedback = feedbackFor(phone.Id);
-                if (isDue || !feedback.Equals(phone.Told))
-                {
-                    byte[] told = host.Feedback(pair.Key, feedback);
-                    if (told != null) Send(told, phone.Address);
-                    phone.Told = feedback;
-                }
+                Tell(pair.Key, phone, now, isDue);
                 if (isDue)
                 {
                     phone.LastWelcome = now;
@@ -232,6 +232,20 @@ namespace Padoru
                     if (mode != null) Send(mode, phone.Address);
                 }
             }
+        }
+
+        void Tell(string id, Phone phone, long now, bool isDue)
+        {
+            if (latency.IsDue(phone.Id))
+            {
+                byte[] question = host.Question(id, latency.Asked(phone.Id));
+                if (question != null) Send(question, phone.Address);
+            }
+            Feedback feedback = feedbackFor(phone.Id);
+            if (!isDue && !phone.Teller.IsDue(feedback, now)) return;
+            byte[] told = host.Feedback(id, feedback);
+            if (told != null) Send(told, phone.Address);
+            phone.Teller.Told(feedback, now);
         }
 
         /// <summary>Broadcasts on every network that it may use, as Windows would otherwise pick just one, such as a VPN.</summary>

@@ -77,6 +77,16 @@ class WifiProtocolTest {
         assertNull(read(packet.replace("0280ff", "0980ff")))
     }
 
+    @Test fun `reads and answers the question of the latency test, signed`() {
+        val packet = "506164010d11121314151617182122232425262728020100002aaf4baf6282b94e59"
+        val message = read(packet) as Message.Question
+        assertEquals(42, message.number.toInt())
+        assertTrue(message.isSignedWith(key))
+        assertFalse((read(packet.replace("020100002a", "020100002b")) as Message.Question).isSignedWith(key))
+        assertNull(read(packet.dropLast(2)))
+        assertEquals("506164010e01020304050607082122232425262728020100002a3412e5c7d4768a4b292b", WifiProtocol.answer("0102030405060708", "2122232425262728".hexToBytes(), 258, 42, byteArrayOf(0x34, 0x12), key).toHex())
+    }
+
     @Test fun `refuses an invalid public key`() {
         assertNull(PHONE.agree(ByteArray(64) { 1 }, "1112131415161718", "0102030405060708"))
     }

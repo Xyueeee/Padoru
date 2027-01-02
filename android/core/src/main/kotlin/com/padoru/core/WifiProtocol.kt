@@ -23,6 +23,8 @@ import javax.crypto.spec.SecretKeySpec
  *
  * The PC also says which player this phone is, signed and counted like the mode. See [Feedback]. Versions before 1.4 ignore that.
  *
+ * For its latency test, it asks a question, and the phone answers at once with the same number and [PressTimes]. Both are signed and counted too.
+ *
  * To unpair, a connected phone sends a signed unpair. A PC that unpaired a phone just treats it as a new one.
  */
 object WifiProtocol {
@@ -38,6 +40,8 @@ object WifiProtocol {
     private const val UNPAIR = 7
     private const val MODE = 9 // 8, 10 and 11 are only for the cable.
     private const val FEEDBACK = 12
+    private const val QUESTION = 13
+    private const val ANSWER = 14
 
     private const val HEADER_SIZE = 5
     private const val ID_SIZE = 8
@@ -71,6 +75,8 @@ object WifiProtocol {
 
         class Feedback(pcId: String, session: ByteArray, counter: Int, val feedback: com.padoru.core.Feedback, packet: ByteArray) :
             Signed(pcId, session, counter, packet)
+
+        class Question(pcId: String, session: ByteArray, counter: Int, val number: Byte, packet: ByteArray) : Signed(pcId, session, counter, packet)
     }
 
     /** Returns null for anything that isn't a message from Padoru.exe. */
@@ -85,14 +91,17 @@ object WifiProtocol {
             WELCOME ->
                 if (length != body + ID_SIZE + SIGNATURE_SIZE) null
                 else Message.Welcome(pcId, packet.copyOfRange(body, body + ID_SIZE), packet)
-            MODE, FEEDBACK -> {
+            MODE, FEEDBACK, QUESTION -> {
                 val start = body + ID_SIZE + COUNTER_SIZE
                 if (length < start + SIGNATURE_SIZE) return null
                 val session = packet.copyOfRange(body, body + ID_SIZE)
                 val counter = ByteBuffer.wrap(packet, body + ID_SIZE, COUNTER_SIZE).order(ByteOrder.LITTLE_ENDIAN).getInt()
                 val said = packet.copyOfRange(start, length - SIGNATURE_SIZE)
-                if (packet[HEADER_SIZE - 1].toInt() == MODE) ModeSync.decode(said)?.let { Message.Mode(pcId, session, counter, it, packet) }
-                else Feedback.decode(said)?.let { Message.Feedback(pcId, session, counter, it, packet) }
+                when (packet[HEADER_SIZE - 1].toInt()) {
+                    MODE -> ModeSync.decode(said)?.let { Message.Mode(pcId, session, counter, it, packet) }
+                    FEEDBACK -> Feedback.decode(said)?.let { Message.Feedback(pcId, session, counter, it, packet) }
+                    else -> said.singleOrNull()?.let { Message.Question(pcId, session, counter, it, packet) }
+                }
             }
             else -> null
         }
@@ -119,6 +128,15 @@ object WifiProtocol {
     /** Shares its [counter] with [input]. The [state] is from [ModeSync.encode]. */
     fun mode(phoneId: String, session: ByteArray, counter: Int, state: ByteArray, key: ByteArray): ByteArray {
         val packet = header(MODE) + phoneId.hexToBytes() + session + bytes(counter) + state
+        return packet + signature(packet, key)
+    }
+
+    /**
+     * Says that the [Message.Question] with this [number] arrived. Shares its [counter] with [input].
+     * @param times See [PressTimes.said].
+     */
+    fun answer(phoneId: String, session: ByteArray, counter: Int, number: Byte, times: ByteArray, key: ByteArray): ByteArray {
+        val packet = header(ANSWER) + phoneId.hexToBytes() + session + bytes(counter) + number + times
         return packet + signature(packet, key)
     }
 

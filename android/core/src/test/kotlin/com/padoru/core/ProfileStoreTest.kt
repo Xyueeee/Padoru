@@ -13,7 +13,7 @@ class ProfileStoreTest {
     @get:Rule val temporary = TemporaryFolder()
     private val folder by lazy { File(temporary.root, "profiles") }
     private val store by lazy { ProfileStore(folder) }
-    private val own = Presets.STANDARD.copy(id = "0123456789abcdef", name = "Mine", items = Presets.STANDARD.items.drop(3))
+    private val own = Presets.STANDARD.copy(id = "0123456789abcdef", name = "Mine", items = Presets.STANDARD.items.drop(3)).withGroupNames()
 
     @Test fun `standard opens on a new phone, without leaving files`() {
         assertEquals(Presets.STANDARD, store.open("standard"))
@@ -96,7 +96,7 @@ class ProfileStoreTest {
         File(folder, "broken").mkdirs()
         File(folder, "broken/profile.json").writeText("x")
         File(folder, "file").writeText("x")
-        assertEquals(listOf("another", "Mine", "Standard"), store.all().map { it.name })
+        assertEquals(listOf("another", "Mine"), store.all().map { it.name })
         store.save(Presets.STANDARD.copy(name = "Zero"))
         assertEquals(listOf("another", "Mine", "Zero"), store.all().map { it.name })
     }

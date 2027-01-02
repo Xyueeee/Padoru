@@ -107,7 +107,7 @@ class StartGuide(
             return page(R.string.guide_tethering, R.string.guide_tethering_text, Scene.TETHERING, R.string.mode_tethering, action = R.string.open_settings, onAction = page::openTethering)
         }
         val rows = pcs.map { pc ->
-            Row(pc.id, pc.name.ifEmpty { text(R.string.unknown_device) }, icon = R.drawable.ic_pc, iconColor = R.color.text, end = End.ARROW).onTap {
+            Row(pc.id, pc.name.ifEmpty { text(R.string.unknown_device) }, isName = true, icon = R.drawable.ic_pc, iconColor = R.color.text, end = End.ARROW).onTap {
                 steps.pick(pc.id)
                 pair()
                 onChange()
@@ -219,7 +219,7 @@ class StartGuide(
                 },
                 // They were paired with this phone before the app was installed.
                 rows = gamepad.pairedComputers.map { pc ->
-                    Row(pc.address, pc.name ?: text(R.string.unknown_device), text(R.string.guide_paired), R.drawable.ic_pc, iconColor = R.color.text, end = End.ARROW)
+                    Row(pc.address, pc.name ?: text(R.string.unknown_device), text(R.string.guide_paired), R.drawable.ic_pc, iconColor = R.color.text, end = End.ARROW, isName = true)
                         .onTap { connections.useOverBluetooth(pc) }
                 },
                 action = R.string.guide_visible, onAction = page::pairNewPc,

@@ -4,6 +4,18 @@ using System.Linq;
 
 namespace Padoru
 {
+    /// <summary>How strongly a game wants each motor of a controller to run.</summary>
+    struct Motors
+    {
+        public readonly byte Large, Small;
+
+        public Motors(byte large, byte small)
+        {
+            Large = large;
+            Small = small;
+        }
+    }
+
     /// <summary>A virtual controller that games see. It's plugged in until it's disposed.</summary>
     interface IPad : IDisposable
     {
@@ -12,6 +24,9 @@ namespace Padoru
 
         /// <summary>Returns false if it can't take the Xbox report yet.</summary>
         bool Send(byte[] report);
+
+        /// <summary>What the game wants right now. Never waits for Windows.</summary>
+        Motors Motors { get; }
     }
 
     /// <summary>Why a phone has no place: they were all taken, or it had to make room for a real controller.</summary>
@@ -26,7 +41,7 @@ namespace Padoru
     }
 
     /// <summary>
-    /// Gives every phone a virtual controller of its own. Windows lets games see only 4 controllers, real ones included, so
+    /// Gives every phone a virtual controller of its own. Most games use XInput, which has only 4 places, real controllers included, so
     /// this never plugs in more than fit. Safe to call from any thread.
     ///
     /// A phone that drops out finds its place again for a while. Controllers never move, as games would lose track of them.
@@ -98,6 +113,8 @@ namespace Padoru
         readonly List<Slot> slots = new List<Slot>();
         readonly Dictionary<string, Refusal> refused = new Dictionary<string, Refusal>(); // By phone.
         Refusal notice;
+        Slot moving; // To the free place Target, as soon as there is a controller.
+        volatile int target;
         long noticeMs, nextTryMs = long.MinValue, count;
 
         /// <param name="plugIn">Makes a virtual controller. This can take long.</param>
@@ -118,6 +135,12 @@ namespace Padoru
             this.keepsOne = keepsOne;
             this.rankOf = rankOf;
         }
+
+        /// <summary>Called when a phone was moved from one place to another, as the user chose.</summary>
+        public event Action<int, int> Moved;
+
+        /// <summary>The free place that a phone is about to move to, or 0. Never waits for Windows.</summary>
+        public int Target { get { return target; } }
 
         /// <summary>Why a phone was refused, now or a moment ago.</summary>
         public Refusal Notice
@@ -144,6 +167,13 @@ namespace Padoru
             string device = deviceOf(connection);
             Seat seat = seats.FirstOrDefault(s => s.Connection != null && deviceOf(s.Connection) == device);
             return seat == null ? 0 : seat.Place;
+        }
+
+        /// <summary>What the game wants the phone on this connection to feel. Nothing on those that it doesn't use. Never waits for Windows.</summary>
+        public Motors MotorsOf(string connection)
+        {
+            Seat seat = seats.FirstOrDefault(s => s.Connection == connection);
+            return seat == null ? new Motors() : seat.Slot.Pad.Motors;
         }
 
         /// <summary>All virtual controllers, by place.</summary>
@@ -211,6 +241,7 @@ namespace Padoru
         /// </summary>
         public void Tend()
         {
+            if (target != 0) TakeFree();
             int real = others();
             bool mayBeIdle = keepsOne();
             var gone = new List<Slot>();
@@ -247,22 +278,82 @@ namespace Padoru
         }
 
         /// <summary>
-        /// Moves a player to another place. Those in between close the gap. Returns false if nothing changed, as either
-        /// place isn't one of Padoru's.
+        /// Moves a player to another place. If that's in use too, those in between close the gap. If it has no controller yet,
+        /// only this player moves, with the next <see cref="Tend"/>. Returns false if it can't be done.
         /// </summary>
         public bool Move(int from, int to)
         {
             lock (gate)
             {
+                moving = null;
+                target = 0;
                 List<Slot> own = slots.OrderBy(s => s.Place).ToList();
                 int at = own.FindIndex(s => s.Place == from), end = own.FindIndex(s => s.Place == to);
-                if (at < 0 || end < 0 || at == end) return false;
+                if (at < 0 || at == end) return false;
+                if (end < 0)
+                {
+                    if (to < 1 || to > Max || own[at].Connection == null) return false;
+                    moving = own[at];
+                    target = to;
+                    return true;
+                }
                 for (int step = Math.Sign(end - at); at != end; at += step) Exchange(own[at], own[at + step]);
                 KeepOrder();
                 Publish();
             }
             onChange();
+            if (Moved != null) Moved(from, to);
             return true;
+        }
+
+        /// <summary>
+        /// Windows gives every new controller the lowest free place. So this adds some until one has the right place, and keeps
+        /// only that one. The phone plays on where it is until then.
+        /// </summary>
+        void TakeFree()
+        {
+            Slot old;
+            int to, from = 0;
+            lock (gate)
+            {
+                old = moving;
+                to = target;
+            }
+            if (old == null) return;
+            var extra = new List<IPad>();
+            try
+            {
+                while (extra.Count < Max && (extra.Count == 0 || extra.Last().Place > 0 && extra.Last().Place < to)) extra.Add(plugIn());
+            }
+            catch (Exception e)
+            {
+                Log.Write("Couldn't add a virtual controller: " + e.Message);
+            }
+            lock (gate)
+            {
+                IPad right = extra.FirstOrDefault(p => p.Place == to);
+                if (right != null && moving == old && target == to && slots.Contains(old) && old.Connection != null)
+                {
+                    from = old.Place;
+                    extra.Remove(right);
+                    extra.Add(old.Pad);
+                    var added = new Slot { Pad = right, EmptySince = clock() };
+                    slots.Add(added);
+                    Exchange(old, added);
+                    slots.Remove(old);
+                    KeepOrder();
+                    Publish();
+                }
+                else if (right == null) Log.Write("Place " + to + " couldn't be taken.");
+                if (moving == old && target == to)
+                {
+                    moving = null;
+                    target = 0;
+                }
+            }
+            foreach (IPad pad in extra) pad.Dispose();
+            onChange();
+            if (from != 0 && Moved != null) Moved(from, to);
         }
 
         /// <summary>What games see at this place, or null if it has none of Padoru's controllers.</summary>

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace Padoru
 {
@@ -148,7 +150,7 @@ namespace Padoru
         }
     }
 
-    /// <summary>A problem and what to do about it, or what a phone still needs.</summary>
+    /// <summary>A question and its answer, or what a phone still needs.</summary>
     sealed class Topic
     {
         /// <summary>What it's about, for its heading. Only in the help.</summary>
@@ -159,100 +161,82 @@ namespace Padoru
         /// <summary>The guide that shows it, and at which step. Null for none.</summary>
         public ConnectionMode? Mode;
         public int Step;
+
+        /// <summary>What people may search for that isn't in the text.</summary>
+        public string Words = "";
     }
 
+    /// <summary>The questions and answers, which are the same in both apps. help/Help.txt explains its format.</summary>
     static class Help
     {
-        public static readonly Topic[] All =
-        {
-            new Topic
-            {
-                Group = "Connecting", Question = "Which connection should I use?",
-                Answer = "A cable with WinUSB is the fastest. Without a cable, use Wi-Fi. Bluetooth works without a network. Padoru picks the best one that's ready, unless you choose one under Controllers."
-            },
-            new Topic
-            {
-                Group = "Connecting", Question = "The phone doesn't find this PC over Wi-Fi", Mode = ConnectionMode.WiFi,
-                Answer = "Connect both to the same network. Guest networks and VPNs often keep them apart. Padoru only shows up on networks that you called your own, which you can change under Settings, Manage networks, and the phone asks about it too. If Windows asked about its firewall, Padoru has to be allowed there."
-            },
-            new Topic
-            {
-                Group = "Connecting", Question = "Why does Padoru ask about my network?",
-                Answer = "So that this PC and the phone never show up on public or shared networks. Both ask once for each new network, and send nothing there before that. If it's your own, choose Yes. Everywhere else, use Bluetooth or a cable. You can change it here under Settings, Manage networks, and on the phone under Connection, Current network."
-            },
-            new Topic
-            {
-                Group = "Connecting", Question = "When does a phone have to pair again?", Mode = ConnectionMode.WiFi, Step = 1,
-                Answer = "Pairing over Wi-Fi is needed once for each phone and PC. After that, only if the phone was removed here, this PC was unpaired on the phone, or the app's data was cleared. If the phone says that it isn't paired over Wi-Fi, tap that or choose this PC on it and type the new code here."
-            },
-            new Topic
-            {
-                Group = "Connecting", Question = "Bluetooth doesn't connect or pair", Mode = ConnectionMode.Bluetooth, Step = 1,
-                Answer = "Remove the phone in Windows' Bluetooth settings, remove this PC on the phone, and pair them again."
-            },
-            new Topic
-            {
-                Group = "Connecting", Question = "The phone disconnects while I play",
-                Answer = "Keep Padoru open on the phone. It disconnects when you switch to another app or lock the screen, and connects again when you come back."
-            },
-            new Topic
-            {
-                Group = "Cable", Question = "Nothing happens when I plug in the phone", Mode = ConnectionMode.WinUsb,
-                Answer = "Open Padoru on the phone first. Some cables only charge, so try another one. Then tap the phone's USB notification and choose File transfer. The first time, the phone also needs to be set up here."
-            },
-            new Topic
-            {
-                Group = "Cable", Question = "Padoru opens by itself when I plug in the phone",
-                Answer = "Under Devices, open the phone and turn off \"Open Padoru on it when you plug it in\". A phone that only uses the cable needs this, so pair it over Wi-Fi first."
-            },
-            new Topic
-            {
-                Group = "Cable", Question = "MIDI doesn't connect", Mode = ConnectionMode.Midi, Step = 2,
-                Answer = "After using WinUSB, some phones ignore MIDI until the cable is unplugged. Nothing happens when you choose it, and the phone shows no error. Unplug the cable, plug it back in, choose File transfer, and then MIDI."
-            },
-            new Topic
-            {
-                Group = "Cable", Question = "My PC doesn't show the phone's files",
-                Answer = "It can't while the phone plays through WinUSB. Close Padoru on the phone and wait 30 seconds. Some phones only charge after that, so choose File transfer in the USB notification. If that doesn't help, plug the cable in again."
-            },
-            new Topic
-            {
-                Group = "Playing", Question = "The game doesn't react",
-                Answer = "Open Controllers and press something. If the phone's icon lights up, Padoru works, so restart the game. Some only look for controllers when they start."
-            },
-            new Topic
-            {
-                Group = "Playing", Question = "There's a delay when I press something", Mode = ConnectionMode.WinUsb,
-                Answer = "Use the cable with WinUSB if you can. On Wi-Fi, use 5 GHz and stay near the router. Bluetooth gets slower when many devices use it."
-            },
-            new Topic
-            {
-                Group = "Playing", Question = "How do I play with friends?",
-                Answer = "Click Add a phone for each one. Up to 4 can play, external controllers included."
-            },
-            new Topic
-            {
-                Group = "Playing", Question = "How do I change who is player 1?",
-                Answer = "Open Controllers and drag one phone onto another. Windows decides the order of external controllers."
-            },
-        };
+        /// <summary>An icon in an answer, by name.</summary>
+        public static readonly Regex Icon = new Regex(@"\[(\w+)\]");
 
-        static readonly char[] Spaces = { ' ' };
+        public static readonly Topic[] All = Read(Resource());
+
+        static string Resource()
+        {
+            using (var reader = new StreamReader(typeof(Help).Assembly.GetManifestResourceStream("Help.txt"))) return reader.ReadToEnd();
+        }
+
+        public static Topic[] Read(string text)
+        {
+            var topics = new List<Topic>();
+            string group = "";
+            foreach (string line in text.Split('\n').Select(l => l.Trim()))
+            {
+                Topic last = topics.LastOrDefault();
+                if (line.StartsWith("= ")) group = line.Substring(2);
+                else if (line.StartsWith("? ")) topics.Add(new Topic { Group = group, Question = line.Substring(2), Answer = "" });
+                else if (line == "" || last == null || line.StartsWith("@phone ")) continue;
+                else if (line.StartsWith("@words ")) last.Words = line.Substring(7);
+                else if (line.StartsWith("@pc "))
+                {
+                    string[] to = line.Split(' '); // The guide, and the step if it isn't the first.
+                    last.Mode = (ConnectionMode)Enum.Parse(typeof(ConnectionMode), to[1]);
+                    last.Step = to.Length > 2 ? int.Parse(to[2]) : 0;
+                }
+                else last.Answer += (last.Answer == "" ? "" : "\n") + line;
+            }
+            return topics.ToArray();
+        }
+
+        const int Short = 2;
 
         /// <summary>Whether all of these words are in it, in any order.</summary>
         public static bool Finds(Topic topic, string text)
         {
-            return text.Split(Spaces, StringSplitOptions.RemoveEmptyEntries).All(w => Has(topic.Group + " " + topic.Question + " " + topic.Answer, w));
+            string[] title = Words(topic.Group + " " + topic.Question + " " + topic.Words), answer = Words(topic.Answer);
+            return Asked(text).All(w => Starts(title, w) || IsAnswered(answer, w));
         }
 
         /// <summary>Whether to open it, as what was searched for is only in the answer.</summary>
         public static bool IsInAnswer(Topic topic, string text)
         {
-            return text.Trim().Length > 1 && Finds(topic, text)
-                && text.Split(Spaces, StringSplitOptions.RemoveEmptyEntries).Any(w => !Has(topic.Question, w) && Has(topic.Answer, w));
+            string[] question = Words(topic.Question), answer = Words(topic.Answer);
+            return text.Trim().Length > 1 && Finds(topic, text) && Asked(text).Any(w => !Starts(question, w) && IsAnswered(answer, w));
         }
 
-        static bool Has(string text, string word) { return text.IndexOf(word, StringComparison.CurrentCultureIgnoreCase) >= 0; }
+        static bool Starts(string[] words, string asked) { return words.Any(w => w.StartsWith(asked, StringComparison.Ordinal)); }
+
+        /// <summary>One or two letters start a word in nearly every answer, so there they have to be all of it.</summary>
+        static bool IsAnswered(string[] words, string asked) { return asked.Length > Short ? Starts(words, asked) : words.Contains(asked); }
+
+        /// <summary>What was typed, with "wi-fi" as one word.</summary>
+        static string[] Asked(string text) { return Split(text.Replace("-", "")); }
+
+        /// <summary>Its words, where "Wi-Fi" and "WinUSB" are found as one word and as two.</summary>
+        static string[] Words(string text)
+        {
+            text = Regex.Replace(text, @"(?<=\p{Ll})(?=\p{Lu})", "-");
+            return Split(text + " " + text.Replace("-", ""));
+        }
+
+        /// <summary>Many people leave out the apostrophe, and some keyboards type a curly one.</summary>
+        static string[] Split(string text)
+        {
+            return Regex.Split(text.Replace("'", "").Replace("\u2019", "").ToLowerInvariant(), @"[^\p{L}\p{N}]+").Where(w => w != "").ToArray();
+        }
 
         /// <summary>What to do until the phone uses what was chosen for it. Null if it does already.</summary>
         /// <param name="connection">How it's connected now, or null.</param>

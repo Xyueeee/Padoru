@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -62,6 +64,10 @@ namespace Padoru
         string[] logPhones = new string[0]; // Their ids, as in the filter, which starts with everything.
         int shownLog = -1;
         readonly LiveReader live;
+        readonly RumbleTest rumble = new RumbleTest(Controllers.Rumble);
+        readonly LatencyView timing;
+        readonly UpdateRateView updates = new UpdateRateView();
+        bool isTiming; // Whether the selected controller's test is open: latency for a phone, the update rate for others.
         readonly Settings settings = new Settings(Settings.DefaultPath);
         readonly History<View> history = new History<View>((a, b) => a.IsSame(b));
         readonly Dictionary<Topic, Expander> topics = new Dictionary<Topic, Expander>();
@@ -71,7 +77,7 @@ namespace Padoru
         bool hasStarted;
         Way[] shownWays = new Way[0]; // For the phone whose page is open.
         string shownPhone; // The one whose controller is selected, by id, or null.
-        bool hasPicked, isPicking; // Whether the selected controller was the user's choice, and whether it's being selected here.
+        bool hasPicked, isPicking; // Whether the user chose the selected controller, and whether it's being selected here right now.
         Point? dragStart;
         NetworkFacts asked; // The network that the question at the top is about, or null.
         string shownNetworks;
@@ -83,6 +89,7 @@ namespace Padoru
         {
             Log.Write("Padoru " + Version + " on " + Environment.OSVersion.VersionString + (Admin.IsAdmin ? ", as administrator." : ", without administrator rights."));
             Ui.Use(settings.Look);
+            if (!Admin.IsAdmin) Find<TextBlock>("LacksAdmin").Text = "Padoru has no administrator rights, so WinUSB doesn't work, and phones that were hidden can't connect over Bluetooth. Close Padoru, open it again and click Yes.";
             Ui.MatchTitle(Window);
             Ui.FadeScrollBars();
             // Large scaling leaves little room, even on a large screen.
@@ -119,9 +126,17 @@ namespace Padoru
             tabs.SelectionChanged += delegate { OpenPage(null); };
             // Clicking the page that's open leaves the pages below it.
             live = new LiveReader(Window.Dispatcher, DrawPad);
+            UIElementCollection kinds = Find<WrapPanel>("Rumble").Children; // In the order of RumbleKind.
+            for (int i = 0; i < kinds.Count; i++)
+            {
+                var kind = (RumbleKind)i;
+                ((Button)kinds[i]).Click += delegate { rumble.Start(places.SelectedIndex + 1, kind); };
+            }
+            timing = new LatencyView(engine.Latency);
+            Find<Button>("StartTest").Click += delegate { OpenTiming(); };
             WhenPicked(tabs, item =>
             {
-                if (openDevice != null || isAdding || isManaging) OpenPage(null);
+                if (openDevice != null || isAdding || isManaging || isTiming) OpenPage(null);
                 ShowMenu(false);
             });
             WhenPicked(devices, item => OpenPage(((Row)item.Content).Id));
@@ -167,10 +182,12 @@ namespace Padoru
             };
             places.SelectionChanged += delegate
             {
-                hasPicked = !isPicking;
+                if (!isPicking) hasPicked = true;
                 shownPhone = null;
-                Refresh();
+                if (isTiming && !isPicking) OpenPage(null);
+                else Refresh();
             };
+            WhenPicked(places, item => { if (isTiming) OpenPage(null); });
             places.PreviewKeyDown += (sender, e) =>
             {
                 if (e.Key != Key.System || e.SystemKey != Key.Up && e.SystemKey != Key.Down) return; // With Alt.
@@ -254,6 +271,7 @@ namespace Padoru
             {
                 timer.Stop();
                 live.Dispose();
+                rumble.Dispose();
                 SystemEvents.UserPreferenceChanged -= FollowWindows;
                 if (hasStarted) focus.Dispose();
                 engine.Stop();
@@ -331,19 +349,19 @@ namespace Padoru
         {
             public int Tab, Step;
             public string Device, GuideDevice;
-            public bool IsAdding, IsManaging;
+            public bool IsAdding, IsManaging, IsTiming;
             public Guide Guide;
             public Action Leave;
 
             public bool IsSame(View other)
             {
-                return Tab == other.Tab && Step == other.Step && Device == other.Device && IsAdding == other.IsAdding && IsManaging == other.IsManaging && Guide == other.Guide;
+                return Tab == other.Tab && Step == other.Step && Device == other.Device && IsAdding == other.IsAdding && IsManaging == other.IsManaging && IsTiming == other.IsTiming && Guide == other.Guide;
             }
         }
 
         void Remember()
         {
-            if (!isMoving) history.Visit(new View { Tab = Math.Max(0, tabs.SelectedIndex), Step = guide == null ? 0 : step, Device = openDevice, GuideDevice = guideDevice, IsAdding = isAdding, IsManaging = isManaging, Guide = guide, Leave = leaveGuide });
+            if (!isMoving) history.Visit(new View { Tab = Math.Max(0, tabs.SelectedIndex), Step = guide == null ? 0 : step, Device = openDevice, GuideDevice = guideDevice, IsAdding = isAdding, IsManaging = isManaging, IsTiming = isTiming, Guide = guide, Leave = leaveGuide });
         }
 
         /// <summary>Like in a browser, with the mouse's side buttons or Alt and an arrow.</summary>
@@ -354,7 +372,7 @@ namespace Padoru
                 ShowMenu(false);
                 return;
             }
-            View next = history.Move(by, v => (v.Device == null || engine.Book.Devices.Any(d => d.Id == v.Device)) && (v.Tab != LogPage || settings.ShowsLog));
+            View next = history.Move(by, v => !v.IsTiming && (v.Device == null || engine.Book.Devices.Any(d => d.Id == v.Device)) && (v.Tab != LogPage || settings.ShowsLog));
             if (next == null) return;
             isMoving = true;
             tabs.SelectedIndex = next.Tab;
@@ -370,6 +388,18 @@ namespace Padoru
             if (guide != null && leaveGuide != null) leaveGuide();
             else if (guide != null) OpenAdding(null);
             else OpenPage(null);
+        }
+
+        /// <summary>For the selected controller.</summary>
+        void OpenTiming()
+        {
+            isAdding = isManaging = false;
+            guide = null;
+            openDevice = null;
+            hasPicked = true; // Another controller that joins must not take over.
+            rumble.Stop();
+            ShowPage(1, true);
+            Find<ScrollViewer>("ControllerScroll").ScrollToTop();
         }
 
         void OpenNetworks()
@@ -434,15 +464,16 @@ namespace Padoru
             string text = Find<TextBox>("Search").Text;
             Find<TextBlock>("SearchHint").Show(text == "");
             Find<Button>("ClearSearch").Show(text != "");
+            var found = new HashSet<Topic>(topics.Keys.Where(t => Help.Finds(t, text)));
             foreach (var topic in topics)
             {
-                topic.Value.Show(Help.Finds(topic.Key, text));
+                topic.Value.Show(found.Contains(topic.Key));
                 bool isInside = Help.IsInAnswer(topic.Key, text);
                 if (isInside && !topic.Value.IsExpanded) topic.Value.IsExpanded = opened.Add(topic.Key);
                 else if (!isInside && opened.Remove(topic.Key)) topic.Value.IsExpanded = false;
             }
-            foreach (var group in groups) group.Value.Show(topics.Keys.Any(t => t.Group == group.Key && Help.Finds(t, text)));
-            Find<TextBlock>("NothingFound").Show(!topics.Keys.Any(t => Help.Finds(t, text)));
+            foreach (var group in groups) group.Value.Show(found.Any(t => t.Group == group.Key));
+            Find<TextBlock>("NothingFound").Show(found.Count == 0);
         }
 
         void FillSettings()
@@ -470,14 +501,22 @@ namespace Padoru
 
         void FollowWindows(object sender, UserPreferenceChangedEventArgs e) { Window.Dispatcher.BeginInvoke(new Action(() => { UseLook(); Ui.UpdateIcons(); })); }
 
-        void UseLook() { if (Ui.Use(settings.Look)) pad.Recolor(); }
+        void UseLook()
+        {
+            if (!Ui.Use(settings.Look)) return;
+            pad.Recolor();
+            timing.Recolor();
+            updates.Recolor();
+        }
 
         /// <summary>A question that opens its answer.</summary>
         Expander ViewOf(Topic topic)
         {
             var answer = new StackPanel();
-            var text = new TextBlock { Text = topic.Answer };
+            var text = new TextBlock { Visibility = Visibility.Visible }; // The style hides those without a Text, which this has none of because of the icons.
             text.SetResourceReference(FrameworkElement.StyleProperty, "Note");
+            string[] parts = Help.Icon.Split(topic.Answer); // Every second one is the name of an icon.
+            for (int i = 0; i < parts.Length; i++) text.Inlines.Add(i % 2 == 0 ? new Run(parts[i]) : (Inline)HelpIcon.Of(parts[i]));
             answer.Children.Add(text);
             if (topic.Mode != null)
             {
@@ -500,18 +539,21 @@ namespace Padoru
             OpenAdding(next);
         }
 
-        void ShowPage(int page)
+        void ShowPage(int page, bool isTiming = false)
         {
+            this.isTiming = isTiming;
+            if (!isTiming) StopTests();
             for (int i = 0; i < pages.Length; i++) pages[i].Show(i == page);
-            back.Show(page >= DevicePage);
-            AutomationProperties.SetName(back, isManaging ? "Back to settings" : guide == null ? "Back to devices" : leaveGuide == null ? "Back to the ways to connect" : "Back");
+            bool isBelow = page >= DevicePage || isTiming;
+            back.Show(isBelow);
+            AutomationProperties.SetName(back, isTiming ? "Back to controllers" : isManaging ? "Back to settings" : guide == null ? "Back to devices" : leaveGuide == null ? "Back to the ways to connect" : "Back");
             Find<Button>("AddPhone").Show(page == 0);
-            Find<TextBlock>("PageTitle").Text = guide != null ? guide.Name : new[] { "Devices", "Controllers", "Settings", "Help", "Log", "", "Add a phone", "Networks" }[page];
+            Find<Marquee>("PageTitle").Text = guide != null ? guide.Name : isTiming ? TestOf(Selected()) : new[] { "Devices", "Controllers", "Settings", "Help", "Log", "", "Add a phone", "Networks" }[page];
             Find<Grid>("PickWay").Show(guide == null);
             Find<StackPanel>("GuidePart").Show(guide != null);
             picture.Show(guide == null ? null : guide.Steps[step].Picture);
             Refresh();
-            if (page >= DevicePage) back.Focus();
+            if (isBelow) back.Focus();
             Remember();
         }
 
@@ -604,6 +646,7 @@ namespace Padoru
             if (pages[NetworksPage].IsVisible) ShowNetworks();
             if (pages[0].IsVisible) ShowDevices();
             if (pages[1].IsVisible) ShowPlaces();
+            else rumble.Stop();
             if (pages[LogPage].IsVisible) ShowLog();
             if (pages[DevicePage].IsVisible) ShowDevice();
             if (pages[AddPage].IsVisible) ShowGuide();
@@ -621,7 +664,7 @@ namespace Padoru
             bool isNew = engine.NetworkBook.TrustOf(asked) == Trust.New;
             string name = NameOf(asked);
             SetText("NetworkTitle", isNew ? "Is " + name + " your own network?" : "Wi-Fi is off on " + (string.IsNullOrEmpty(asked.Name) ? "this network" : name));
-            SetText("NetworkText", isNew ? "Padoru stays quiet here until you answer, so phones can't find this PC over Wi-Fi yet. On a public or shared network, choose No and use Bluetooth or a cable."
+            SetText("NetworkText", isNew ? "Phones can only find this PC over Wi-Fi if you choose Yes. On a public or shared network, choose No and use Bluetooth or a cable."
                 : "You said that it isn't your own network. Bluetooth and the cable work.");
             Find<Button>("AllowNetwork").Content = isNew ? "Yes" : "Use it";
             Find<Button>("RefuseNetwork").Show(isNew);
@@ -781,7 +824,7 @@ namespace Padoru
             }
             Place place = PlaceOf(device);
             ConnectionMode mode = device.Modes.Mode;
-            Find<TextBlock>("PageTitle").Text = TitleOf(device);
+            Find<Marquee>("PageTitle").Text = TitleOf(device);
             Find<TextBlock>("DeviceState").Text = place != null ? "Connected as P" + place.Number + "." : StateOf(device, null) + ".";
             Find<TextBlock>("DeviceMode").Text = mode == ConnectionMode.Automatic ? "Switches automatically." : "Only uses " + CableSetup.NameOf(mode).Split(new[] { ", " }, StringSplitOptions.None)[1] + ".";
             if (place == null) Find<TextBlock>("DeviceMode").Text += " To change that, tap the top of the screen in Padoru on the phone.";
@@ -812,7 +855,7 @@ namespace Padoru
                 if (!IsLive(place)) placeRows[i].IsActive = false;
                 placeRows[i].Title = place.Kind == PlaceKind.Phone ? device == null ? "Phone" : TitleOf(device) : place.Kind == PlaceKind.Other ? place.Name : "Free";
                 placeRows[i].Detail = place.Kind == PlaceKind.Phone ? Wired.ConnectionOf(place.Connection) : place.Kind == PlaceKind.Other ? "External controller"
-                    : place.Kind == PlaceKind.Ready ? "Ready for a phone" : "";
+                    : place.Number == engine.Target ? "Moving here..." : place.Kind == PlaceKind.Ready ? "Ready for a phone" : "";
                 placeRows[i].Icon = place.Kind == PlaceKind.Phone ? IconOf(device) : place.Kind == PlaceKind.Other ? ControllerIcon : "";
                 placeRows[i].Corner = place.Kind == PlaceKind.Phone ? ConnectionIcon.Of(place.Connection, ConnectionMode.Automatic)[0] : "";
             }
@@ -820,34 +863,79 @@ namespace Padoru
             Place moved = shownPhone == null ? null : shownPlaces.FirstOrDefault(p => PhoneOf(p) == shownPhone);
             if (moved != null && moved.Number != places.SelectedIndex + 1)
             {
-                bool hadFocus = places.IsKeyboardFocusWithin, had = hasPicked;
-                places.SelectedIndex = moved.Number - 1; // Stays with the phone, not with the number.
-                hasPicked = had;
+                bool hadFocus = places.IsKeyboardFocusWithin;
+                Pick(moved); // Stays with the phone, not with the number.
                 var item = places.ItemContainerGenerator.ContainerFromIndex(places.SelectedIndex) as ListBoxItem;
                 if (hadFocus && item != null) item.Focus();
             }
             else if (!hasPicked && first != null && Selected().Kind != PlaceKind.Phone)
             {
-                isPicking = true; // Phones first, as they have more to choose here.
-                places.SelectedIndex = first.Number - 1;
-                isPicking = false;
+                Pick(first); // Phones first, as they have more to choose here.
             }
             Place selected = Selected();
             shownPhone = PhoneOf(selected); // It can have joined since the place was selected.
             Find<Button>("MoveUp").IsEnabled = selected != null && selected.CanMoveUp;
             Find<Button>("MoveDown").IsEnabled = selected != null && selected.CanMoveDown;
-            Find<StackPanel>("Live").Show(IsLive(selected));
+            if (isTiming && !IsLive(selected))
+            {
+                OpenPage(null); // It left, or a free place was selected.
+                return;
+            }
+            Find<StackPanel>("Live").Show(IsLive(selected) && !isTiming);
+            Find<ContentControl>("Timing").Show(isTiming);
+            Find<TextBlock>("PlaceState").Show(!isTiming);
             if (selected == null) return;
+            if (isTiming) ShowTest(selected);
             Find<Marquee>("PlaceName").Text = placeRows[places.SelectedIndex].Title;
-            Find<TextBlock>("PlaceState").Text = selected.Kind == PlaceKind.Phone ? "Press something on the phone to test it."
-                : selected.Kind == PlaceKind.Other ? "Press something on it to test it. Only Windows can change its player indicator."
+            Find<TextBlock>("PlaceState").Text = selected.Kind == PlaceKind.Phone ? "Press a button or move a stick to test this controller."
+                : selected.Kind == PlaceKind.Other ? "Press a button or move a stick to test this controller. Only Windows can change which player it is."
                 : selected.Kind == PlaceKind.Ready ? "Games see a controller here already. The next phone gets it."
                 : "The next phone or controller can get this place.";
+            Find<TextBlock>("RumbleNote").Text = selected.Kind == PlaceKind.Phone ? "No rumble? On the phone, check Game rumble in the options of the active layout. Padoru v1.5 or later is required."
+                : "No rumble? Not every controller supports it.";
+            Find<TextBlock>("TestTitle").Text = TestOf(selected);
+            Find<Button>("StartTest").Content = "Test " + TestOf(selected).ToLowerInvariant();
+            Find<TextBlock>("TestAbout").Text = selected.Kind == PlaceKind.Phone ? "Press buttons on this controller and see how long they take to reach games."
+                : "Move a stick and see how often this controller sends something new.";
             Device playing = Playing();
             connection.IsEnabled = !cable.IsBusy;
             connection.Show(playing != null);
             if (playing != null) connection.Show(playing.Modes.Mode, selected.Connection, playing.Modes.MayMoveUp, playing.Modes.MayMoveDown, !Admin.IsAdmin);
             ShowSwitching(playing == null ? null : Help.Switching(playing.Modes.Mode, selected.Connection, engine.IsPaired(playing.Id), !notSetUp.Contains(playing.Id)));
+        }
+
+        /// <summary>Selects this one without the user.</summary>
+        void Pick(Place place)
+        {
+            isPicking = true;
+            places.SelectedIndex = place.Number - 1;
+            isPicking = false;
+        }
+
+        /// <summary>Only Padoru on a phone can say when something was touched.</summary>
+        static string TestOf(Place place) { return place == null || place.Kind == PlaceKind.Phone ? "Latency" : "Update rate"; }
+
+        void ShowTest(Place of)
+        {
+            bool isPhone = of.Kind == PlaceKind.Phone;
+            Find<Marquee>("PageTitle").Text = TestOf(of);
+            Find<ContentControl>("Timing").Content = isPhone ? timing.View : updates.View;
+            if (isPhone)
+            {
+                updates.Stop();
+                timing.Follow(of.Connection);
+            }
+            else
+            {
+                engine.Latency.Stop();
+                updates.Follow(of.Number, of.Name);
+            }
+        }
+
+        void StopTests()
+        {
+            engine.Latency.Stop();
+            updates.Stop();
         }
 
         /// <param name="what">What the selected phone still needs, or null.</param>
@@ -869,9 +957,8 @@ namespace Padoru
         {
             Place selected = Selected();
             if (selected == null || (by < 0 ? !selected.CanMoveUp : !selected.CanMoveDown)) return;
-            // Skips the places that aren't Padoru's.
-            Func<Place, bool> isOurs = p => p.Kind == PlaceKind.Phone || p.Kind == PlaceKind.Ready;
-            MoveTo(by < 0 ? shownPlaces.Last(p => isOurs(p) && p.Number < selected.Number).Number : shownPlaces.First(p => isOurs(p) && p.Number > selected.Number).Number);
+            List<Place> open = shownPlaces.Where(p => p.Kind != PlaceKind.Other).ToList();
+            MoveTo(open[open.IndexOf(selected) + by].Number);
         }
 
         void MoveTo(int number)
@@ -947,7 +1034,7 @@ namespace Padoru
         {
             Row row = RowAt(places, e.OriginalSource);
             Place target = row == null || !e.Data.GetDataPresent(typeof(Row)) ? null : shownPlaces[placeRows.IndexOf(row)];
-            return target == null || target == Selected() || target.Kind != PlaceKind.Phone && target.Kind != PlaceKind.Ready ? 0 : target.Number;
+            return target == null || target == Selected() || target.Kind == PlaceKind.Other ? 0 : target.Number;
         }
 
         /// <summary>Whether there's a controller to show at this place, a phone or a real one.</summary>
@@ -971,6 +1058,12 @@ namespace Padoru
             {
                 byte[] own = real[place.Number - 1];
                 placeRows[place.Number - 1].IsActive = place.Kind == PlaceKind.Other ? own != null && XboxReport.IsUsed(own) : engine.IsUsed(place.Number);
+            }
+            if (isTiming)
+            {
+                if (Selected().Kind == PlaceKind.Phone) timing.Draw();
+                else updates.Draw();
+                return;
             }
             if (!IsLive(Selected())) return;
             int[] presses;

@@ -55,6 +55,9 @@ namespace Padoru
             PlayersTests.Run(Check);
             FlashTests.Run(Check);
             FeedbackTests.Run(Check);
+            RumbleTestTests.Run(Check);
+            LatencyTests.Run(Check);
+            UpdateRateTests.Run(Check);
             DriverInstallerTests.Run(Check);
             UsbPhonesTests.Run(Check);
             CableUseTests.Run(Check);

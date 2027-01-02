@@ -1,0 +1,29 @@
+<!-- The page of the latency test. LatencyView fills it in. -->
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:p="clr-namespace:Padoru;assembly=Padoru" MaxWidth="760">
+  <StackPanel.Resources>
+    <Style x:Key="Shade" TargetType="Border"><Setter Property="Width" Value="12"/><Setter Property="Height" Value="12"/><Setter Property="CornerRadius" Value="3"/><Setter Property="Margin" Value="0,0,12,0"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+  </StackPanel.Resources>
+  <DockPanel Margin="0,8,0,0">
+    <Button x:Name="Again" DockPanel.Dock="Right" Margin="16,0,0,0" VerticalAlignment="Top"/>
+    <StackPanel MinHeight="76">
+      <TextBlock x:Name="Total" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock x:Name="About" Style="{DynamicResource Note}" Margin="0,4,0,0"/>
+    </StackPanel>
+  </DockPanel>
+  <p:Live x:Name="Bars" Height="168" Margin="0,16,0,0" Focusable="False" IsTabStop="False" AutomationProperties.Name="Each press"/>
+  <TextBlock x:Name="Count" Foreground="{DynamicResource Soft}" HorizontalAlignment="Right" Margin="0,8,0,0"/>
+  <StackPanel x:Name="Parts" Margin="0,16,0,0">
+    <TextBlock Style="{DynamicResource Heading}" Margin="0,0,0,12" Text="Where the time goes"/>
+    <DockPanel><TextBlock x:Name="PhoneTime" DockPanel.Dock="Right" FontWeight="SemiBold"/><Border Style="{StaticResource Shade}" Background="{DynamicResource Ring}"/>
+      <TextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="Phone"/><Run Foreground="{DynamicResource Soft}" Text="  from the touch until it's sent"/></TextBlock></DockPanel>
+    <ContentControl x:Name="PhoneDots" Focusable="False" Margin="24,4,0,16"/>
+    <DockPanel><TextBlock x:Name="WayTime" DockPanel.Dock="Right" FontWeight="SemiBold"/><Border Style="{StaticResource Shade}" Background="{DynamicResource Text}"/>
+      <TextBlock TextWrapping="Wrap"><Run x:Name="Way" FontWeight="SemiBold"/><Run Foreground="{DynamicResource Soft}" Text="  the way to this PC"/></TextBlock></DockPanel>
+    <ContentControl x:Name="WayDots" Focusable="False" Margin="24,4,0,16"/>
+    <DockPanel><TextBlock x:Name="PcTime" DockPanel.Dock="Right" FontWeight="SemiBold"/><Border Style="{StaticResource Shade}" Background="{DynamicResource Level}"/>
+      <TextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="PC"/><Run Foreground="{DynamicResource Soft}" Text="  until games can see it"/></TextBlock></DockPanel>
+    <ContentControl x:Name="PcDots" Focusable="False" Margin="24,4,0,0"/>
+  </StackPanel>
+  <TextBlock x:Name="Hint" TextWrapping="Wrap" Margin="0,16,0,0" AutomationProperties.LiveSetting="Polite"/>
+  <TextBlock Style="{DynamicResource Note}" Margin="0,8,0,0" Text="The touchscreen, the game and the display add their own time. Padoru can't measure that."/>
+</StackPanel>

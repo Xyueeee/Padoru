@@ -41,4 +41,8 @@ class FeedbackTest {
         val new = (0x50..0x54) + (0x58..0x5c) + (0x80..0xff)
         assertEquals(emptyList<Int>(), new.filter { ModeSync.decode(it.toByte()) != null || ModeSync.movesOf(it.toByte()) != null })
     }
+
+    @Test fun `tells vibration from the player number`() {
+        for (byte in 0..255) assertEquals("$byte", byte >= 0x80, Feedback.isRumble(byte.toByte()))
+    }
 }

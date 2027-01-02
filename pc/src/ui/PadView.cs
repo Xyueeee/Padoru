@@ -34,7 +34,7 @@ namespace Padoru
         }
 
         readonly Dictionary<Shape, int> buttons = new Dictionary<Shape, int>();
-        readonly Dictionary<TextBlock, int> labels = new Dictionary<TextBlock, int>();
+        readonly Dictionary<FrameworkElement, int> labels = new Dictionary<FrameworkElement, int>(); // Letters and icons.
         readonly Flashes flashes = new Flashes();
         readonly List<Key> keys = new List<Key>();
         readonly TranslateTransform[] sticks = { new TranslateTransform(), new TranslateTransform() };
@@ -57,7 +57,7 @@ namespace Padoru
             this.clock = clock;
             FrameworkElement[] named = View.Find<Canvas>("Body").Children.OfType<FrameworkElement>().Where(e => e.Tag != null).ToArray();
             foreach (Shape shape in named.OfType<Shape>()) buttons[shape] = XboxReport.MaskOf((string)shape.Tag);
-            foreach (TextBlock label in named.OfType<TextBlock>()) labels[label] = XboxReport.MaskOf((string)label.Tag);
+            foreach (FrameworkElement label in named.Where(e => !(e is Shape))) labels[label] = XboxReport.MaskOf((string)label.Tag);
             View.Find<Ellipse>("LeftStick").RenderTransform = sticks[0];
             View.Find<Ellipse>("RightStick").RenderTransform = sticks[1];
             var sides = new[] { "Left", "Right" };

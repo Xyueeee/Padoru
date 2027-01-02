@@ -7,7 +7,7 @@ import com.padoru.core.ConnectionStatus.Wifi
 enum class RowState {
     USE, READY, CONNECTING, NOT_SET_UP,
 
-    /** The PC can't be reached through the cable. This phone can't tell why. */
+    /** The PC can't be reached through the cable, and this phone can't tell why. Or it's chosen, but there's no PC yet. */
     NOT_CONNECTED,
 
     /** What the user has to do something about, as in [Words]. */
@@ -19,10 +19,10 @@ data class RowStates(val wifi: RowState, val bluetooth: RowState, val cable: Row
 /** Goes by the [lights], so that the menu never says anything else than they do. */
 fun rowStates(status: ConnectionStatus): RowStates {
     val lights = lights(status)
-    fun state(light: Light, off: RowState) = when (light) {
+    fun state(light: Light, off: RowState, hasPc: Boolean = true) = when (light) {
         Light.USE -> RowState.USE
         Light.READY -> RowState.READY
-        Light.BUSY -> RowState.CONNECTING
+        Light.BUSY -> if (hasPc) RowState.CONNECTING else RowState.NOT_CONNECTED
         Light.ASK -> lights.words?.let(::stateOf) ?: RowState.CONNECTING
         Light.OFF -> off
     }
@@ -35,6 +35,7 @@ fun rowStates(status: ConnectionStatus): RowStates {
                 Wifi.REFUSED_NETWORK -> RowState.REFUSED_NETWORK
                 else -> RowState.NOT_SET_UP
             },
+            hasPc = status.wifi != Wifi.NONE,
         ),
         bluetooth = state(
             lights.bluetooth,
@@ -45,6 +46,7 @@ fun rowStates(status: ConnectionStatus): RowStates {
                 Bluetooth.BLOCKED -> RowState.BLOCKED
                 Bluetooth.UNSUPPORTED -> RowState.UNSUPPORTED
             },
+            hasPc = status.hasBluetoothPc,
         ),
         cable = state(lights.cable, RowState.NOT_CONNECTED),
     )
@@ -77,6 +79,10 @@ enum class Page(val parent: Page? = null) {
     NETWORK(CONNECTION),
     HELP_WINUSB(CABLE), HELP_MIDI(CABLE), HELP_FILES(CABLE),
     HELP_PAIR(PCS), HELP_PERMISSION(BLUETOOTH),
+    LAYOUT,
+    NEW(LAYOUT), IMPORT(LAYOUT), PROFILE(LAYOUT),
+    RENAME(PROFILE), DELETE(PROFILE),
+    MACROS,
     SETTINGS,
     THEME(SETTINGS),
     HELP,

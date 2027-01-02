@@ -10,7 +10,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Padoru
 {
     /// <summary>
-    /// The controllers that take one of the 4 places that Windows has for games: real ones, Padoru's and other apps' virtual
+    /// The controllers that take one of the 4 places of XInput, which most games use: real ones, Padoru's and other apps' virtual
     /// ones. Only looks at them. Controllers that work another way, such as most PlayStation ones, take no place.
     /// </summary>
     static class Controllers
@@ -88,6 +88,20 @@ namespace Padoru
             return XInputGetStateEx(place - 1, state) == 0 ? state.Skip(PacketSize).ToArray() : null;
         }
 
+        /// <summary>How many times the controller at this place has sent something new, which starts over at some point. Null if there's none.</summary>
+        public static uint? UpdatesOf(int place)
+        {
+            var state = new byte[PacketSize + XboxReport.Size];
+            return XInputGetStateEx(place - 1, state) == 0 ? BitConverter.ToUInt32(state, 0) : (uint?)null;
+        }
+
+        /// <summary>Runs the motors of the controller at this place, as a game does. Does nothing if there's none.</summary>
+        public static void Rumble(int place, Motors motors)
+        {
+            var speeds = new Speeds { Large = (ushort)(motors.Large * 257), Small = (ushort)(motors.Small * 257) }; // 255 becomes 65535.
+            XInputSetState(place - 1, ref speeds);
+        }
+
         /// <summary>What a controller calls itself.</summary>
         public static string NameOf(string path)
         {
@@ -109,6 +123,14 @@ namespace Padoru
             public int Id;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct Speeds
+        {
+            public ushort Large, Small;
+        }
+
+        [DllImport("xinput1_4.dll")]
+        static extern int XInputSetState(int place, ref Speeds speeds);
         // Like the documented XInputGetState, which leaves out the Home button. It has no name, but games have relied on it for years.
         [DllImport("xinput1_4.dll", EntryPoint = "#100")]
         static extern int XInputGetStateEx(int place, byte[] state);

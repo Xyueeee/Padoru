@@ -19,6 +19,7 @@ namespace Padoru
         readonly Func<string, bool> isHeld;
         readonly Action<string, byte[]> onReport;
         readonly Func<string, Feedback> feedbackFor;
+        readonly Latency latency;
         readonly byte[] beacon;
         readonly Thread finder;
         readonly Dictionary<string, Thread> threads = new Dictionary<string, Thread>(); // By phone. Only used by the finder.
@@ -27,8 +28,10 @@ namespace Padoru
         /// <param name="onReport">Called with a phone's id and its report, or null once it goes quiet.</param>
         /// <param name="isHeld">Whether something else needs a phone's MIDI now, by its serial number, which is empty if it has none.</param>
         /// <param name="feedbackFor">What to tell the phone on this connection about its virtual controller.</param>
-        public MidiPhones(string pcId, DeviceBook book, Action<string, byte[]> onReport, Func<string, bool> isHeld, Func<string, Feedback> feedbackFor)
+        /// <param name="latency">Asks the phone that it tests.</param>
+        public MidiPhones(string pcId, DeviceBook book, Action<string, byte[]> onReport, Func<string, bool> isHeld, Func<string, Feedback> feedbackFor, Latency latency)
         {
+            this.latency = latency;
             this.feedbackFor = feedbackFor;
             this.book = book;
             this.isHeld = isHeld;
@@ -101,7 +104,8 @@ namespace Padoru
         {
             Stopwatch sinceBeacon = null, sinceTaken = Stopwatch.StartNew(), sinceReport = Stopwatch.StartNew();
             bool isSilent = true;
-            var told = new Feedback();
+            var teller = new Teller();
+            Stopwatch clock = Stopwatch.StartNew();
             try
             {
                 while (!closing && !isHeld(serial))
@@ -115,8 +119,11 @@ namespace Padoru
                         sinceBeacon = Stopwatch.StartNew();
                     }
                     Feedback feedback = feedbackFor(id);
-                    if ((isDue || !feedback.Equals(told)) && port.Write(feedback.CableMessage)) told = feedback;
-                    byte[] report = port.Read(TimeoutMs);
+                    if ((isDue || teller.IsDue(feedback, clock.ElapsedMilliseconds)) && port.Write(feedback.CableMessage)) teller.Told(feedback, clock.ElapsedMilliseconds);
+                    if (latency.IsDue(id)) port.Write(UsbPhones.QuestionOf(latency.Asked(id)));
+                    byte[] report = port.Read(Teller.LookMs);
+                    byte[] answer = report == null ? null : UsbPhones.AnswerIn(report);
+                    if (answer != null) latency.Answered(id, answer[0], answer[1], answer[2]);
                     if (report != null) book.HearCable(id, report, serial);
                     if (report != null && report.Length == UsbPhones.ReportSize)
                     {

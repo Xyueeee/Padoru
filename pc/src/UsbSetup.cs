@@ -66,7 +66,7 @@ namespace Padoru
         static Phone Describe(Device d)
         {
             bool isMidi = IsMidi(d.Class, d.Name);
-            return new Phone { Id = d.Id, Serial = Serial(d.Id) ?? "", IsMidi = isMidi, Name = isMidi ? "Android phone (in MIDI mode)" : d.Name };
+            return new Phone { Id = d.Id, Serial = Serial(d.Id) ?? "", IsMidi = isMidi, Name = d.Name };
         }
 
         /// <summary>
@@ -165,6 +165,14 @@ namespace Padoru
             if (name != null) names[serial] = name;
             else if (!names.TryGetValue(serial, out name)) name = All(false).Where(d => IsWhole(d.Id, serial)).Select(d => NameFrom(ProductOf(d.Id))).FirstOrDefault(n => n != null);
             return name;
+        }
+
+        /// <summary>What to call a phone in a question. In MIDI mode, all phones' drivers have the same name.</summary>
+        /// <param name="saved">Its name in this app, or null.</param>
+        /// <param name="windows">What <see cref="NameOf"/> says, or null.</param>
+        public static string NameToShow(string saved, string windows, string driver, bool isMidi)
+        {
+            return saved != null && saved != DeviceBook.Unnamed ? saved : windows ?? (isMidi ? "Android phone" : driver);
         }
 
         /// <summary>Whether this is the phone itself, in any of its modes, and not a part of it.</summary>

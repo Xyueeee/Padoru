@@ -1,0 +1,398 @@
+Both apps show this file as their Help. So it never says "here" or "this phone", but "on the phone" or "on the PC".
+"=" starts a group and "?" a question. The lines below are its answer. "@phone" and "@pc" name the page or guide that shows more.
+"@words" are only for the search: what people may type that isn't in the text.
+"[save]" is the picture in android/app/src/main/res/drawable/ic_save.xml.
+
+= First steps
+
+? What is Padoru?
+It turns your phone into a controller for PC games. The phone shows the buttons, and the game runs on the PC.
+@words gamepad joystick app do
+
+? How do I start?
+1. Open Padoru on the phone. The first time, it shows you step by step how to connect.
+2. Open Padoru on the PC too.
+3. Once the icon of a connection at the top of the phone is green, start the game.
+To see the steps again, open Help on the phone and choose Set up a connection.
+@words begin setup connect use first tutorial guide
+
+? Where do I get Padoru for the phone and the PC?
+At github.com/Xyueeee/Padoru, under Releases. The file that ends in .apk is for the phone, and the one that ends in .exe is for the PC.
+@words download install link website
+
+? Which phones and PCs work?
+Phones with Android 9 or newer, and PCs with 64-bit Windows 10 or 11. There's no Padoru for iPhones.
+@words ios apple mac linux requirements support compatible tablet
+
+? Windows or Android warns me when I open Padoru
+On the PC, choose More info, then Run anyway. Windows shows this because the file isn't signed. On the phone, allow installs from the app you downloaded it with. Only do this if you got Padoru from github.com/Xyueeee/Padoru.
+@words virus unknown publisher protected smartscreen blocked safe install untrusted play protect
+
+? Do I have to keep Padoru open while I play?
+Yes, on both. On the phone it has to stay on the screen, which doesn't turn off meanwhile. On the PC you can minimize it, but not close it.
+@words close background lock screen off minimise
+
+? How do I open the menu on the phone?
+Tap the icons at the top of the controller.
+@words settings options where find
+
+? How do I update Padoru?
+Download the new version for both. On the phone, install it over the old one. On the PC, close Padoru and replace the old file. Your layouts, pairings and settings stay.
+@words upgrade latest version new
+
+? How do I remove Padoru from the PC?
+1. If you set up WinUSB, turn it off: choose Add a phone, then Cable (WinUSB), then Turn off WinUSB.
+2. Remove the phone in the Bluetooth settings of Windows, if it's there.
+3. Close Padoru and delete Padoru.exe.
+4. Uninstall the ViGEmBus driver in Windows' list of apps, unless another program needs it.
+@words uninstall delete
+
+? Does Padoru collect my data?
+No. There's no account and no ads, and nothing goes to the internet. What you press only goes to your PC.
+@words privacy spy tracking login safe
+
+= Connecting
+
+? Which connection should I use?
+A cable with WinUSB is the fastest. Without a cable, use Wi-Fi. Bluetooth works without a network. If you aren't sure, leave it on Automatic.
+@words best fastest recommended
+
+? What does Automatic do?
+It uses the best connection that's set up: the cable, then Wi-Fi, then Bluetooth. If one is lost, it moves to the next. It only moves up to a better one after 10 seconds without input, so it doesn't interrupt your game.
+
+? How do I choose the connection myself?
+On the phone, tap the icons at the top, turn off Automatic and choose one. Or on the PC, select the phone under Controllers and turn off Switch automatically. Both always show the same choice.
+
+? What do the icons at the top of the phone mean?
+[cable] Cable
+[wifi] Wi-Fi
+[bluetooth] Bluetooth
+Green with a line below is in use, a blinking one is connecting, and one with an exclamation mark needs you. Dim ones are off or not set up. P1 to P4 is your player number. Tap them to open the menu.
+
+? I tried everything and it still doesn't connect
+1. Close Padoru on both, then open it on the PC first. If Windows asks for permission, choose Yes.
+2. Open Padoru on the phone and turn on Automatic in the menu, under Connection. A line there says what's missing.
+3. Restart the phone and the PC.
+4. Try another connection, such as the cable instead of Wi-Fi.
+@words broken not working doesnt work wont stuck help fix fail error nothing
+
+? The phone and the PC don't find each other
+Open Padoru on both, and connect both to the same network. If Padoru asks about the network, choose Yes. Guest networks and VPNs often keep devices apart. If Windows asked about its firewall, Padoru has to be allowed there.
+@words not showing missing list cant see search detect
+@phone NETWORK
+@pc WiFi
+
+? Why does Padoru ask about my network?
+So that the phone and the PC never show up on public or shared networks. Both ask once for each new network, and send nothing before that. If it's your own, choose Yes. Everywhere else, use Bluetooth or a cable. To change it, open Connection, then Current network in the phone's menu, and Settings, then Manage networks on the PC.
+@phone NETWORK
+
+? Does the PC need Wi-Fi or Bluetooth?
+Not both. For Wi-Fi, the PC can also use a network cable, as long as it goes to the same router as the phone's Wi-Fi. For Bluetooth, the PC needs Bluetooth. With the USB cable, it needs neither.
+@words desktop ethernet lan adapter dongle without
+
+? Can I use the phone's hotspot?
+Yes. Turn it on, connect the PC to it, and use Wi-Fi in Padoru. That also helps when a guest network keeps them apart.
+@words no router travel hotel school
+
+? Where do I enter the code?
+On the PC. The phone shows the code, and Padoru on the PC asks for it by itself. If it doesn't, choose the PC again on the phone.
+@words pin number pairing type
+@pc WiFi 2
+
+? When do I have to pair again?
+Over Wi-Fi, once for each phone and PC. After that, only if you removed one of them, or cleared the app's data. Choose the PC on the phone, then type the code on the PC.
+@pc WiFi 1
+
+? How do I remove a phone or a PC?
+On the PC, open the phone under Devices and choose Remove this phone. In the phone's menu, open Connection, then PC, then Unpair a PC. Bluetooth pairings are removed in the Bluetooth settings of Windows and Android.
+
+? Can I play without Padoru on the PC?
+Yes, over Bluetooth with DirectInput (Plain). Not every game supports that.
+@phone HELP_PAIR
+
+? What are XInput and DirectInput?
+Two ways for games to read a controller. Most PC games use XInput, as Xbox controllers do. It needs Padoru on the PC. DirectInput also works without it, but many games don't support it, triggers are only on or off, and games can't make the phone vibrate. If you aren't sure, use XInput.
+@words dinput plain xbox difference mode
+
+? Bluetooth doesn't connect or pair
+Open Padoru on the PC first, and choose Yes if Windows asks for permission. Padoru hides phones from Windows while they're away, and only it can bring them back. If that doesn't help, remove the phone in the Bluetooth settings of Windows, remove the PC in those of the phone, and pair them again.
+@words wont cant failed
+@phone HELP_PAIR
+@pc Bluetooth 1
+
+? The phone disconnects while I play
+Keep Padoru open on the phone. It disconnects when you switch to another app or lock the screen, and connects again when you come back. Over Bluetooth, opening quick settings or notifications does that too.
+@words drops lost cuts out keeps disconnecting
+
+? Why does Padoru on the PC ask for permission when it starts?
+Windows only lets administrators use WinUSB and hide phones that are away. If you choose No, Wi-Fi still works, but the cable can't use WinUSB, and a phone that was hidden can't connect over Bluetooth.
+@words admin administrator rights uac yes no
+
+? Why does Padoru on the PC need a driver?
+The ViGEmBus driver lets it act as an Xbox controller, so that games recognize your phone. You only install it once.
+
+? Does Padoru need the internet?
+No. The phone and the PC talk to each other directly. For Wi-Fi, they only have to be on the same network, and that one doesn't need internet.
+
+= Cable
+
+? WinUSB, MIDI or USB Tethering?
+[winusb] WinUSB is the fastest, and you only set it up once.
+[midi] MIDI is for phones that don't work with WinUSB. You choose it in the phone's USB settings each time.
+[tethering] USB Tethering is for when the others don't work. You turn it on each time, and the PC may use the phone's mobile data.
+
+? How do I set up WinUSB?
+Plug in the phone and open Padoru on both. On the PC, choose Add a phone, then Cable (WinUSB), and follow the steps. After that, plugging in the phone is enough.
+@phone HELP_WINUSB
+@pc WinUsb
+
+? Nothing happens when I plug in the cable
+Open Padoru on the phone. Some cables only charge, so try another one. Then tap the phone's USB notification and choose File transfer. The first time, WinUSB also has to be set up on the PC.
+@phone HELP_WINUSB
+@pc WinUsb
+
+? Padoru opens by itself when I plug in the cable
+On the PC, open the phone under Devices and turn off "Open Padoru on it when you plug it in". A phone that only uses the cable needs this, so pair it over Wi-Fi first.
+
+? MIDI doesn't connect
+After using WinUSB, some phones ignore MIDI without an error. Unplug the cable, plug it back in, choose File transfer on the phone, and then MIDI.
+@pc Midi 2
+
+? The PC doesn't show the phone's files
+It can't while the phone plays through WinUSB. Close Padoru on the phone and wait 30 seconds. If that isn't enough, choose File transfer in the phone's USB notification, or plug the cable in again.
+
+? How do I stop using WinUSB?
+On the PC, choose Add a phone, then Cable (WinUSB), then Turn off WinUSB. This is for every phone.
+@pc WinUsb
+
+= Games and Windows
+
+? The game doesn't detect my phone
+1. Open Padoru on the PC, then Controllers, and press something on the phone. If nothing lights up there, the phone isn't connected with XInput. Turn on Automatic on the phone, under Connection.
+2. Close the game and start it again while the phone is connected. Some games only look for controllers when they start.
+3. Look in the game's settings for a controller option and turn it on.
+4. Make the phone player 1 and unplug other controllers. Some games only listen to one.
+5. In Steam, right-click the game, choose Properties, then Controller, and try it with Steam Input on, then off.
+Games that only support mouse and keyboard don't react to any controller.
+@words recognize recognise see find wont cant doesnt not working react nothing happens gamepad dinput directinput xinput respond
+
+? How do I know whether it works?
+On the PC, open Controllers and press something on the phone. The same button lights up there. If it does, Padoru works, and the rest is up to the game.
+@words test check try joy.cpl
+
+? My phone uses DirectInput, and the game doesn't see it
+Many games only know XInput. Open Padoru on the PC, then open Connection in the phone's menu and turn on Automatic, or choose XInput (Xbox) under Bluetooth. Then restart the game.
+@words dinput plain detect recognize wont
+
+? Why is my phone still a controller in Windows after I closed Padoru?
+Windows keeps listing every phone that was paired over Bluetooth. Padoru on the PC hides the phone about 5 seconds after it leaves. It stays listed if:
+1. Padoru on the PC is closed, or you chose No when Windows asked for permission. Open it again and choose Yes.
+2. A game still uses it. Close the game.
+3. The phone is also connected for something else, such as sound. Disconnect it in the Bluetooth settings of Windows.
+4. You use DirectInput and closed Padoru on the PC. It then stays listed on purpose, so that it can connect without Padoru.
+To get rid of it for good, remove the phone in the Bluetooth settings of Windows. You then have to pair it again to use Bluetooth.
+@words leftover left over ghost still appears shows listed disappear gone remains gamepad remove
+
+? Why does Windows show an Xbox controller without a phone?
+While Padoru is open on the PC, it keeps one ready, so that games that only look at the start find it. It's gone once you close Padoru on the PC.
+@words virtual 360 ghost leftover extra unknown appears still
+
+? Why does Windows show two controllers for one phone?
+Over Bluetooth with XInput, Windows lists the phone itself and the Xbox controller that Padoru makes for it. Games use the Xbox one, and the other does nothing. Over Wi-Fi or the cable, there's only one.
+@words double twice duplicate second extra
+
+? My other controller stopped working
+The game probably listens to another one first. Close Padoru on the phone and on the PC, then restart the game. To use both, open Controllers on the PC and see who is player 1. Phones can be moved, external controllers can't.
+@words real xbox playstation 8bitdo ignored wrong missing conflict
+
+? The phone no longer connects with DirectInput
+If you used XInput before and then closed Padoru on the PC, the phone is hidden. Open Padoru on the PC once and let the phone connect with DirectInput. After that, it also works without Padoru on the PC.
+@words dinput plain bluetooth wont
+
+? Something is pressed all the time, or the character moves by itself
+Close Padoru on the phone. If it goes on, another controller causes it, so unplug that one. If it stops, a macro set to Toggle may have been running. Press its key again to stop it.
+@words stuck drift holding moving alone
+
+? The buttons do something else than the game says
+Padoru uses the names of an Xbox controller. On a PlayStation controller, A is Cross, B is Circle, X is Square and Y is Triangle. On a Nintendo controller, A and B are swapped, and so are X and Y. To change what a button does, look in the game's settings.
+@words wrong swapped ps4 ps5 switch symbols layout mapping
+
+? Can I see the game on the phone?
+No, the phone is only the controller. Look at the PC's screen.
+@words stream video picture display mirror
+
+= Playing
+
+? The game reacts twice to each press
+It sees two controllers. If you paired the phone over Bluetooth with a Padoru older than v1.1, remove it in the Bluetooth settings of both, and pair again.
+
+? How do I play with friends?
+Install Padoru on each phone and connect it to the same PC. Up to 4 can play, external controllers included, as most games see no more.
+@words multiplayer more phones second player two limit
+
+? How do I change who is player 1?
+On the PC, open Controllers and drag a phone to another place, or use the arrows. It can also go to a free place, such as when player 1 left. Only Windows can move external controllers.
+
+? There's a delay when I press something
+@words lag latency slow late
+Use the cable with WinUSB if you can. On Wi-Fi, use 5 GHz and stay near the router. Bluetooth gets slower when many devices use it. Test latency shows what takes long.
+@phone HELP_WINUSB
+@pc WinUsb
+
+? How do I measure the delay?
+@words polling rate hz
+On the PC, open Controllers, select the phone and click Test latency. Then press buttons on the phone. It shows how long each press takes, where the time goes, and what you can do about it. External controllers don't tell when a button was pressed. Test update rate shows the time between two updates instead.
+
+? What do View, Menu, Home, LS and RS do?
+They're the same as on an Xbox controller. View and Menu are the two small buttons in the middle, and Home is the Xbox button. LS and RS are for pressing the left and right stick.
+
+? Can the phone wake the PC?
+No. Android doesn't let an app's controller do that, so wake the PC first.
+@words sleep turn on start
+
+? How do I change between dark and light?
+On the phone, open App settings in the menu, then Theme. On the PC, open Settings.
+
+= Layouts
+
+? A button is missing or too small
+Change your layout, or make a new one from a template, which has all the usual buttons. In the phone's menu, open Layout, tap the layout and choose Edit layout. Tap the plus icon [add] to add a button, or tap a button and drag a corner of its frame to make it larger.
+@words bigger gone lost size where resize disappeared
+
+? What is a layout?
+It's where the buttons are on the phone, and how they work. You can have several, such as one for each game. The active one is the one you play with.
+
+? How do I make my own layout?
+1. In the phone's menu, open Layout and choose New layout.
+2. Pick a template and change it.
+3. Tap the save icon [save].
+4. To play with it, open it under Layout and choose Make this the active layout.
+
+? How do I use the layout editor?
+Drag buttons to move them. Tap one to select it, then drag a corner of its frame to change its size.
+[undo] Undo
+[redo] Redo
+[select_more] Group buttons
+[add] Add buttons
+[options] Options for the selected buttons, or the whole layout
+[save] Save
+[close] Leave
+[grip] Drag to move the bar
+
+? Does a button follow the layout's settings or its own?
+Its own always win. The layout's settings for turbo and tactile feedback are for every button that's set to Default. Once you choose something else for a button, it stays like that, even if you change the layout later. To follow the layout again, choose Default.
+
+? Buttons jump while I move them
+They line up with the others. To turn that off, tap an empty spot in the editor, then the options icon [options], and turn off Snapping [snap].
+
+? How do I group buttons?
+In the editor, tap the group icon [select_more], then each button you want, or drag a frame around them. Tap [select_done] to finish. A group moves and changes its size together, and can be part of another group.
+
+? How do I change only one button of a group?
+Tap the group, then tap the button. To split the whole group, select it and choose Ungroup [ungroup] in the options [options].
+
+? Can I use a group in another layout?
+Yes. In the editor, select the group and choose Save group in the options [options]. In the other layout, tap the plus icon [add] and choose Custom.
+
+? Can I move the connection icons?
+Yes. In the editor, drag them anywhere. They also show messages and open the menu, so they can't be deleted.
+
+? Can I use my layout on another phone?
+Yes, and its macros come along.
+1. In the phone's menu, open Layout, tap the layout and choose Export layout [export].
+2. Send the file to the other phone, or save it in a place like Google Drive.
+3. On the other phone, open Layout and choose Import layout [import].
+
+? What happens if I import something I already have?
+If you already have the same layout, nothing changes. If yours is different, you choose between Replace mine and Keep both. Macros are never replaced. One that does exactly the same isn't added again, and a different one with the same name gets a number.
+
+? I changed something by mistake
+In the editor, tap the undo icon [undo], or leave without saving. That works for layouts and macros. If you already saved a layout, make a new one from the same template.
+
+= Triggers, D-pad and extra keys
+
+? What are tactile and linear triggers?
+[tactile] Tactile is on or off, so any touch is a full press.
+[linear_up] With Linear, you slide for anything in between, like a gas pedal.
+In the editor, select LT or RT, open the options [options], then Trigger type. Linear needs XInput, so Padoru on the PC.
+
+? Which way do I slide a linear trigger?
+You choose it. Under Trigger type, open Linear, then choose Vertical or Horizontal, and where it's fully pressed (1.0). The line in the icon is that end, such as [linear_up] for the top and [linear_right] for the right.
+
+? Can the D-pad work as a joystick?
+Yes, and a stick can work as a D-pad. In the editor, select it, open the options [options] and choose Works as.
+[dpad] D-pad presses one of 8 directions.
+[joystick] Joystick pushes from where your thumb lands.
+
+? What are M1 to M8?
+Extra keys for your macros. Games don't see the key itself, so without a macro it does nothing. In the editor, tap the plus icon [add], then Single buttons, then Extra keys.
+
+= Turbo
+
+? What is turbo?
+@words rapid fire autofire spam
+A button with turbo repeats its press while you hold it, such as to shoot faster.
+
+? How do I use turbo?
+In the editor, tap the plus icon [add], open Single buttons and add the Turbo button [turbo]. While you play, it turns turbo on and off for every button that's set to Default. To change their speed, tap an empty spot, open the options [options], then Turbo.
+
+? Can only some buttons have turbo?
+Yes. In the editor, select one, open the options [options], then Turbo, and choose a speed. With Always on, it also works while the Turbo button is off. To leave a button out, turn its turbo off. The D-pad, the sticks, View, Home and Menu start without it.
+
+? Can turbo or macros get me banned?
+Some online games don't allow them and can ban you. Check their rules first.
+
+= Macros
+
+? What is a macro?
+Several presses that one key plays for you, such as a combo. It keeps their order and timing.
+
+? How do I make a macro?
+1. In the phone's menu, open Macros and choose New macro.
+2. Choose Record [record] and play it, or choose Add blocks [add] to build it one press at a time.
+3. Tap the save icon [save] and give it a name.
+4. Open your layout in the editor and choose what starts it. See the next question.
+
+? How long can a macro be?
+Up to 60 seconds and 300 blocks. A recording stops by itself at 60 seconds and keeps what you played. You can have 50 macros.
+For something longer, let one macro start the next. Put M2 in your layout and choose the second macro for it. Then add M2 as the last block of the first macro. To repeat a macro, you don't need this. Choose Hold or Toggle for it instead.
+@words limit maximum max time length duration longer minute seconds chain combine loop endless
+
+? How do I start a macro while I play?
+In the editor, tap an empty spot, open the options [options], then Macros. Choose an extra key from M1 to M8, or New combination for 2 to 4 buttons pressed together, such as A + B. Then choose the macro. Each layout has its own.
+
+? How do I change a macro?
+Open it under Macros. Each press is a block, also in a recording. Tap one to change its button or time, move it, duplicate it or delete it. Add after this puts a new block or another recording behind it. Play [play] shows the result, and the PC gets nothing. Stop [stop] goes back to the start. Tap the save icon [save] when you're done. Until then, games still get the old one.
+
+? What do Hold, Press, Release and Wait mean?
+[hold] Hold presses a button and releases it after the time you set.
+[press] Press keeps it pressed while the next blocks run. That's how you press several at once.
+[release] Release lets go of it again.
+[wait] With Wait, nothing new happens for a while.
+
+? Can a macro move a stick or a trigger?
+Yes. Tap its block, then Movement. Drag the dot to where it should go. To move it again in the same block, add a position. With Glide, it moves there evenly instead of jumping.
+
+? What do Once, Hold and Toggle mean?
+Once plays the macro to its end, even if you let go. Hold repeats it until you let go. Toggle repeats it until you press the key again.
+
+? Do the buttons of a combination still work alone?
+Yes, but they reach the game up to 0.05 seconds later than usual, as Padoru waits for the others. Pressed together, the game only gets the macro. If your layout has one of the buttons twice, either works.
+
+= Vibration
+
+? How do I change the vibration?
+In the editor, tap an empty spot, open the options [options], then Vibration. Tactile feedback is for your presses, and Game rumble is for what the game sends. To change only one button, select it first, then open Tactile feedback.
+
+? What do Like the game, Pulses and Single bump mean?
+They're the kinds of Game rumble.
+[rumble_follow] Like the game follows it closely.
+[rumble_pulses] Pulses are short beats while the game rumbles.
+[rumble_bump] Single bump is only felt when it starts or gets stronger.
+
+? It doesn't vibrate
+@words rumble haptic not working no
+Check Vibration in the options of your active layout. Battery saver on the phone can turn off all vibration. Game rumble also needs XInput and a game that has it. To test it, open Controllers on the PC and use the buttons under Rumble.
+
+? All strengths feel the same
+Some phones can only turn their vibration on and off. For Game rumble, try Pulses or Single bump instead, as those feel different on every phone.

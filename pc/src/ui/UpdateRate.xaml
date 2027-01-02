@@ -1,0 +1,14 @@
+<!-- The page of the update rate test. UpdateRateView fills it in. -->
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:p="clr-namespace:Padoru;assembly=Padoru" MaxWidth="760">
+  <DockPanel Margin="0,8,0,0">
+    <Button x:Name="Again" DockPanel.Dock="Right" Margin="16,0,0,0" VerticalAlignment="Top"/>
+    <StackPanel MinHeight="76">
+      <TextBlock x:Name="Total" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock x:Name="About" Style="{DynamicResource Note}" Margin="0,4,0,0"/>
+    </StackPanel>
+  </DockPanel>
+  <p:Live x:Name="Bars" Height="168" Margin="0,16,0,0" Focusable="False" IsTabStop="False" AutomationProperties.Name="Time between updates"/>
+  <TextBlock x:Name="Count" Foreground="{DynamicResource Soft}" HorizontalAlignment="Right" Margin="0,8,0,0"/>
+  <TextBlock x:Name="Hint" TextWrapping="Wrap" Margin="0,16,0,0" AutomationProperties.LiveSetting="Polite"/>
+  <TextBlock Style="{DynamicResource Note}" Margin="0,8,0,0" Text="This isn't the whole latency. External controllers don't tell when a button was pressed, so Padoru can't measure that."/>
+</StackPanel>

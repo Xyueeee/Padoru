@@ -21,12 +21,13 @@ namespace Padoru
         const int LookMs = 1000, PollMs = 200, ReadMs = 500, StopMs = 10000;
         const int RepeatMs = 150; // Phones repeat themselves more often than this.
         const int SilentMs = 3000; // A phone that's still there repeats itself much more often.
-        const int TellMs = 1000, MaxTells = 5, AskMs = 300, MaxAsks = 5;
+        const int TellMs = 1000, MaxTells = 5, AskMs = 300, MaxAsks = 5, RumbleMs = 40;
 
         readonly DeviceBook book;
         readonly Action<string, byte[]> onReport;
         readonly Func<string, bool> isRefused;
         readonly Func<string, Feedback> feedbackFor;
+        readonly Latency latency;
         readonly Dictionary<string, Thread> threads = new Dictionary<string, Thread>(); // By phone. Only used by the finder.
         readonly ConcurrentDictionary<string, string> talking = new ConcurrentDictionary<string, string>(); // Connections, by phone.
         readonly ConcurrentDictionary<string, string> leftAlone = new ConcurrentDictionary<string, string>(); // The same, for plain controllers.
@@ -38,8 +39,10 @@ namespace Padoru
         /// <param name="onReport">Called with a connection and its report, or null once it goes quiet.</param>
         /// <param name="isRefused">Whether there's no place for the phone on this connection.</param>
         /// <param name="feedbackFor">What to tell the phone on this connection about its virtual controller.</param>
-        public BluetoothPhones(DeviceBook book, Action<string, byte[]> onReport, Func<string, bool> isRefused, Func<string, Feedback> feedbackFor)
+        /// <param name="latency">Asks the phone that it tests.</param>
+        public BluetoothPhones(DeviceBook book, Action<string, byte[]> onReport, Func<string, bool> isRefused, Func<string, Feedback> feedbackFor, Latency latency)
         {
+            this.latency = latency;
             this.feedbackFor = feedbackFor;
             this.book = book;
             this.onReport = onReport;
@@ -132,7 +135,7 @@ namespace Padoru
                 talking[phone] = connection;
                 pad.IsPicked = true;
                 End end = Listen(pad, connection, PhonePad.NameOf(pad.Address) ?? "Phone", book, onReport, () => isRefused(connection), () => closing, () => clock.ElapsedMilliseconds,
-                    () => feedbackFor(connection));
+                    () => feedbackFor(connection), latency);
                 if (end == End.LeftAlone) leftAlone[phone] = connection;
                 if (pad.Address != null && pad.HasLeft) left[pad.Address] = true;
                 // It was told to leave. If it takes too long, it may have come back before this could notice that it was gone.
@@ -208,8 +211,9 @@ namespace Padoru
         /// <param name="name">What Windows calls the phone.</param>
         /// <param name="clock">Milliseconds since any fixed point.</param>
         /// <param name="feedback">What to tell the phone about its virtual controller.</param>
+        /// <param name="latency">Asks the phone that it tests who it is, as it answers that at once.</param>
         public static End Listen(IPhonePad phone, string connection, string name, DeviceBook book, Action<string, byte[]> onReport, Func<bool> isRefused,
-            Func<bool> isStopping, Func<long> clock, Func<Feedback> feedback)
+            Func<bool> isStopping, Func<long> clock, Func<Feedback> feedback, Latency latency)
         {
             ModeSync modes = null; // Once it's settled who this is.
             long heard = clock();
@@ -219,6 +223,18 @@ namespace Padoru
             bool isAbleToSay = false, isNewThere = false, hearsFeedback = false;
             byte? player = null; // What it was told last.
             long playerMs = 0;
+            var rumble = new Teller(RumbleMs);
+            Func<bool> mayTell = () => hearsFeedback && saysMode == true && modes.Mode != ConnectionMode.Plain;
+            Action tellRumble = () =>
+            {
+                Feedback now = feedback();
+                var motors = new Feedback(0, now.Large, now.Small);
+                if (!mayTell() || !rumble.IsDue(motors, clock())) return;
+                phone.Rumble = motors.BluetoothRumble;
+                rumble.Told(motors, clock());
+            };
+            phone.Meanwhile = tellRumble;
+            phone.Said = said => { if (said == ModeSync.BluetoothWho) latency.Asked(connection); };
             phone.Claim = 1;
             book.Reopened(connection);
             try
@@ -290,14 +306,18 @@ namespace Padoru
                         told = clock();
                     }
                     byte number = feedback().BluetoothPlayer;
-                    if (hearsFeedback && saysMode == true && modes.Mode != ConnectionMode.Plain && phone.Message == null && (player != number || clock() - playerMs >= TellMs))
+                    if (mayTell() && phone.Message == null && (player != number || clock() - playerMs >= TellMs))
                     {
                         phone.Message = player = number;
                         playerMs = clock();
                     }
+                    if (isAbleToSay && !isPlain && phone.Message == null && latency.IsDue(connection)) phone.Message = ModeSync.BluetoothWho;
+                    tellRumble();
                     byte[] report = phone.Read(ReadMs);
-                    if (report != null && phone.IsPrivate && ModeSync.IdentityOf(report) != null) // An answer that came late.
+                    if (report != null && phone.IsPrivate && ModeSync.IdentityOf(report) != null) // An answer that came late, or for the latency test.
                     {
+                        heard = clock();
+                        latency.Answered(connection, null, report[1], report[13]); // In bytes that were 0 before version 1.5.
                         hearsFeedback = ModeSync.HearsFeedback(report);
                         continue;
                     }

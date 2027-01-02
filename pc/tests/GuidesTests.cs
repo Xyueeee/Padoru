@@ -52,6 +52,10 @@ namespace Padoru
                 Text(Ways.Of(false, false, false, null)));
             check("its cable was never seen", true, Text(Ways.Of(true, false, null, null)).Contains("WinUsb: Needs setup"));
             check("what it uses now is said instead", "Midi", string.Join(" ", Ways.Of(true, false, null, midi).Where(w => w.IsUsed).Select(w => w.Mode)));
+            const string file = "About this file.\n\n= Cable\n\n? One?\nFirst line.\nSecond line.\n@phone HELP_WINUSB\n@pc WinUsb 1\n@words usb wire\n\n? Two?\nAnswer.\n\n= Playing\n\n? Three?\nYes.\n";
+            Func<string, string> read = text => string.Join("; ", Help.Read(text).Select(t => t.Group + "|" + t.Question + "|" + t.Answer.Replace("\n", "/") + "|" + t.Mode + "|" + t.Step + "|" + t.Words));
+            check("reads the help", "Cable|One?|First line./Second line.|WinUsb|1|usb wire; Cable|Two?|Answer.||0|; Playing|Three?|Yes.||0|", read(file));
+            check("also with the line ends of Windows", read(file), read(file.Replace("\n", "\r\n")));
             foreach (Topic topic in Help.All)
             {
                 check("help says something: " + topic.Question, true, topic.Question.Length > 5 && topic.Answer.Length > 20 && !topic.Answer.Contains("  "));
@@ -64,6 +68,15 @@ namespace Padoru
             check("found in an answer, which opens it", "1 1", found("5 GHZ"));
             check("found in a question, which is seen already", "1 0", found("friends play"));
             check("nothing found", "0 0", found("zebra"));
+            check("not the middle of a word, as most answers have a 'with'", false, Help.All.Any(t => Help.Finds(t, "ith")));
+            check("Wi-Fi with and without the hyphen", found("wi-fi").Split(' ')[0], found("wifi").Split(' ')[0]);
+            check("also typed as two words", true, Help.Finds(Help.All.First(t => Help.Finds(t, "wifi")), "wi fi"));
+            check("two letters already leave out most of them", true, Help.All.Count(t => Help.Finds(t, "wi")) < Help.All.Length / 2);
+            check("USB also finds WinUSB", true, Help.Finds(Help.All.First(t => t.Question == "How do I set up WinUSB?"), "usb"));
+            check("punctuation doesn't matter", found("macro"), found("macro?"));
+            foreach (string asked in new[] { "game wont detect", "game won't detect", "doesn\u2019t detect", "ghost controller", "uninstall", "virus", "ps5" })
+                check("finds what people ask: " + asked, true, Help.All.Any(t => Help.Finds(t, asked)));
+            check("words that can't be seen open nothing", "1 0", found("smartscreen"));
             foreach (ConnectionMode mode in Enum.GetValues(typeof(ConnectionMode)))
                 foreach (string now in new[] { usb, midi, tether, wifi, bluetooth, null })
                 {

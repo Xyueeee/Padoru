@@ -116,8 +116,8 @@ class ModeSyncTest {
 
     /** Also in the PC app's ModeSyncTests.cs. */
     @Test fun `says who it is over Bluetooth`() {
-        val report = HidGamepad.identity("0a1b2c3d4e5f6072", kind = 1)
-        assertEquals("00800a1b2c3d4e5f6072590100", report.toHex())
+        val report = HidGamepad.identity("0a1b2c3d4e5f6072", kind = 1, times = byteArrayOf(0x34, 0x12))
+        assertEquals("34800a1b2c3d4e5f6072590112", report.toHex())
         assertEquals(HidGamepad.encode(GamepadState()).size, report.size)
         assertNull(ModeSync.decode(ModeSync.BLUETOOTH_WHO))
     }

@@ -14,7 +14,7 @@ namespace Padoru
         public int Place;
     }
 
-    /// <summary>One of the 4 places that Windows has for controllers, for the window's list.</summary>
+    /// <summary>One of the 4 places that most games see, for the window's list.</summary>
     sealed class Place
     {
         public int Number;
@@ -25,7 +25,7 @@ namespace Padoru
 
     static class Places
     {
-        /// <summary>Only phones can be moved, and only to places that have one of this app's controllers.</summary>
+        /// <summary>Only phones can be moved, and not to the place of another controller.</summary>
         /// <param name="deviceOf">Tells which phone a connection belongs to.</param>
         public static List<Place> List(IEnumerable<Player> players, IEnumerable<Controller> others, Func<string, string> deviceOf)
         {
@@ -45,11 +45,11 @@ namespace Padoru
                     place.Connection = player.Connection;
                     place.Device = player.Connection == null ? null : deviceOf(player.Connection);
                 }
-            List<Place> own = all.Where(p => p.Kind == PlaceKind.Phone || p.Kind == PlaceKind.Ready).ToList();
-            foreach (Place phone in own.Where(p => p.Kind == PlaceKind.Phone))
+            List<Place> open = all.Where(p => p.Kind != PlaceKind.Other).ToList();
+            foreach (Place phone in open.Where(p => p.Kind == PlaceKind.Phone))
             {
-                phone.CanMoveUp = phone != own.First();
-                phone.CanMoveDown = phone != own.Last();
+                phone.CanMoveUp = phone != open.First();
+                phone.CanMoveDown = phone != open.Last();
             }
             return all;
         }

@@ -57,11 +57,17 @@ class Connections(private val context: Context, app: PadoruApp, private val isIn
     /** All buttons have to be let go of now, while that can still be sent. */
     var onLetGo: () -> Unit = {}
 
+    /** Called when the one in use is gone, and no other one works yet. */
+    var onLost: () -> Unit = {}
+
     /** The user chose another mode on the PC. */
     var onAdopted: () -> Unit = {}
 
     /** The PC is waiting for the user to do this on the phone. */
     var onNext: (CableProtocol.Next) -> Unit = {}
+
+    /** How hard the game wants each motor to run, from 0 to 255, on the connection in use. Said again and again while it goes on. */
+    var onRumble: (large: Int, small: Int) -> Unit = { _, _ -> }
 
     private val main = Handler(Looper.getMainLooper())
     private val chooser = ConnectionChooser()
@@ -81,7 +87,12 @@ class Connections(private val context: Context, app: PadoruApp, private val isIn
 
     /** The one that worked when this looked last, or null. */
     var inUse: Connection? = null
-        private set
+        private set(value) {
+            if (field == value) return
+            field = value
+            onRumble(0, 0) // The new one says it again if it goes on.
+            if (value == null) onLost()
+        }
     private var used = emptySet<Connection>()
     private var held = GamepadState()
 
@@ -154,6 +165,7 @@ class Connections(private val context: Context, app: PadoruApp, private val isIn
 
     private val bluetoothSwitched = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            gamepad.lookAgain()
             if (intent.action == BluetoothDevice.ACTION_BOND_STATE_CHANGED) { // Also starts in Windows.
                 if (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, 0) == BluetoothDevice.BOND_BONDED) gamepad.acceptAll()
                 return
@@ -193,6 +205,7 @@ class Connections(private val context: Context, app: PadoruApp, private val isIn
             update()
         }
         modes.onAdopted = { main.post(::showAdopted) }
+        gamepad.lookAgain() // Nothing told this while it was closed.
         context.registerReceiver(bluetoothSwitched, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED).apply { addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED) })
         wifiStatus = WifiGamepad.Status.Searching
         usb.start()
@@ -232,13 +245,15 @@ class Connections(private val context: Context, app: PadoruApp, private val isIn
     private fun hear(from: Connection, new: Feedback) {
         val before = player
         feedback[from] = new
+        if (from == inUse) onRumble(new.large, new.small)
         if (player != before) onChange()
     }
 
-    fun send(state: GamepadState) {
+    /** @param touchedMs When that was touched, by Android's uptime. */
+    fun send(state: GamepadState, touchedMs: Long) {
         held = state
         idle.update(state, SystemClock.uptimeMillis())
-        for (used in setOfNotNull(connection, handover.kept, handover.helper)) transport(used)?.send(state)
+        for (used in setOfNotNull(connection, handover.kept, handover.helper)) transport(used)?.send(state, touchedMs)
     }
 
     fun focusChanged(hasFocus: Boolean) {
@@ -310,7 +325,7 @@ class Connections(private val context: Context, app: PadoruApp, private val isIn
 
     /** The Bluetooth pairing itself stays, as Android doesn't let apps remove it. This phone just doesn't call that PC any more. */
     fun unpair(pc: WifiGamepad.Pc) {
-        val known = if (hasPermission()) gamepad.lastPc?.name else null
+        val known = if (hasPermission()) gamepad.lastPcName else null
         if (PcList.isUnpairedToo(pc.name, isPicked = pc.id == wifi.target?.id, bluetoothName = known)) gamepad.refusePc()
         wifi.unpair(pc)
         update()
@@ -475,7 +490,7 @@ class Connections(private val context: Context, app: PadoruApp, private val isIn
     val pcName: String?
         get() {
             val byWifi = wifi.target?.name?.ifEmpty { null }
-            val byBluetooth = if (hasPermission() && !gamepad.isOff) gamepad.lastPc?.name else null
+            val byBluetooth = if (hasPermission() && !gamepad.isOff) gamepad.lastPcName else null
             val isBluetooth = modes.mode.isBluetooth || inUse == Connection.BLUETOOTH
             return usb.pcName?.takeIf { inUse == Connection.WIRED } ?: (if (isBluetooth) byBluetooth ?: byWifi else byWifi ?: byBluetooth) ?: usb.pcName
         }
@@ -503,6 +518,7 @@ class Connections(private val context: Context, app: PadoruApp, private val isIn
             else -> ConnectionStatus.Bluetooth.FINE
         },
         isBluetoothSetUp = if (hasPermission() && !gamepad.isOff) gamepad.isSetUp else gamepad.isRemembered,
+        hasBluetoothPc = !hasPermission() || gamepad.isOff || gamepad.lastPc != null,
         cable = if (usb.pcName != null) modeOf(Connection.WIRED) else Mode.TETHERING.takeIf { wifi.isTethered },
         isWaiting = chooser.isWaiting,
         leave = leave.takeIf { isReplaced },
@@ -522,7 +538,7 @@ class Connections(private val context: Context, app: PadoruApp, private val isIn
     private fun useOnly(chosen: Connection, isWorking: Boolean, kept: Connection?) {
         val before = used
         used = setOfNotNull(chosen.takeIf { isWorking || it == Connection.BLUETOOTH }, kept, handover.helper)
-        for (new in used - before) transport(new)?.send(held) // First, or a button that's held would be let go of for a moment.
+        for (new in used - before) transport(new)?.send(held, SystemClock.uptimeMillis()) // First, or a button that's held would be let go of for a moment.
         usb.use(Connection.WIRED in used)
         wifi.use(Connection.WIFI in used, isChosen = chosen == Connection.WIFI)
         if (Connection.BLUETOOTH in used) {

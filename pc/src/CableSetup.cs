@@ -172,7 +172,9 @@ namespace Padoru
             foreach (UsbSetup.Phone each in found)
             {
                 UsbSetup.Phone phone = each;
-                if (!ask.Confirm(string.Format(TurnOnUsb, phone.Name, Admin.IsAdmin ? "" : "Windows will ask for permission once. "), "Set up")) continue;
+                Device saved = phone.Serial == "" ? null : book.Devices.FirstOrDefault(d => d.Serial == phone.Serial);
+                string name = UsbSetup.NameToShow(saved == null ? null : saved.Name, phone.Serial == "" ? null : UsbSetup.NameOf(phone.Serial), phone.Name, phone.IsMidi);
+                if (!ask.Confirm(string.Format(TurnOnUsb, name, Admin.IsAdmin ? "" : "Windows will ask for permission once. "), "Set up")) continue;
                 ChangeUsb("Setting up WinUSB. This can take a minute...", () => UsbSetup.TurnOn(phone.Id), s => s == phone.Serial, null, then);
                 return;
             }

@@ -20,6 +20,7 @@ import com.padoru.core.Feedback
 import com.padoru.core.GamepadState
 import com.padoru.core.GamepadTransport
 import com.padoru.core.ModeSync
+import com.padoru.core.PressTimes
 import com.padoru.core.ReportPacer
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -97,6 +98,7 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
     private var isInUse = false
     private var inCharge: String? = null
     private var latest = GamepadState()
+    private val presses = PressTimes()
     private var pacer = newPacer()
 
     private val midi = MidiCable(
@@ -180,9 +182,10 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
         }
     }
 
-    override fun send(state: GamepadState) {
+    override fun send(state: GamepadState, touchedMs: Long) {
         worker.post {
             latest = state
+            presses.held(state, touchedMs)
             flush()
         }
     }
@@ -314,6 +317,7 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
     }
 
     private fun understand(message: ByteArray, size: Int) {
+        CableProtocol.question(message, size)?.let { write(CableProtocol.answer(it, presses.said())) }
         if (CableProtocol.isLeaving(message, size)) report(null)
         CableProtocol.pc(message, size)?.let { heard(it.pcId, it.name) }
         CableProtocol.mode(message, size)?.let {
@@ -374,6 +378,7 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
         if (canSend && pacer.delayFor(latest, now) == 0L) {
             write(CableProtocol.input(latest))
             pacer.sent(latest, now)
+            presses.sent()
         }
         worker.postDelayed(flushRunnable, if (canSend) pacer.delayFor(latest, now) else REPEAT_MS)
     }

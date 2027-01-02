@@ -20,6 +20,15 @@ namespace Padoru
         /// <summary>Said once, instead of asking for input. Null once it's out.</summary>
         byte? Message { get; set; }
 
+        /// <summary>How to vibrate, said once like <see cref="Message"/> but after everything else. A newer one takes its place.</summary>
+        byte? Rumble { get; set; }
+
+        /// <summary>Called again and again while <see cref="Read"/> waits, as the phone says little while nobody touches it. May set <see cref="Rumble"/>.</summary>
+        Action Meanwhile { set; }
+
+        /// <summary>Called with each byte right before it's said.</summary>
+        Action<byte> Said { set; }
+
         /// <summary>False to leave the phone's own gamepad to games.</summary>
         bool MayClaim { set; }
 
@@ -75,6 +84,12 @@ namespace Padoru
 
         public byte? Message { get; set; }
 
+        public byte? Rumble { get; set; }
+
+        public Action Meanwhile { private get; set; }
+
+        public Action<byte> Said { private get; set; }
+
         public bool MayClaim { private get; set; }
 
         public byte Claim
@@ -91,6 +106,8 @@ namespace Padoru
         {
             IsPrivate = isPrivate;
             MayClaim = true;
+            Meanwhile = delegate { };
+            Said = delegate { };
             // A buffer of 1 means none. With a real one, closing would try to send what's left in it to a phone that's
             // gone, and fail again when the garbage collector closes it, which ends the whole app.
             stream = new FileStream(handle, isPrivate ? FileAccess.ReadWrite : FileAccess.Read, 1, true);
@@ -201,9 +218,7 @@ namespace Padoru
 
         byte[] ReadReport(int timeoutMs)
         {
-            // Not while it could be leaving. See IsThere.
-            long quietMs = sinceHeard.ElapsedMilliseconds;
-            bool maySay = IsPrivate && IsPicked && (!sinceHeard.IsRunning || quietMs <= FreshMs || quietMs >= QuietMs);
+            bool maySay = MaySay();
             if (maySay && Message != null)
             {
                 if (Say(Message.Value))
@@ -213,8 +228,15 @@ namespace Padoru
                 }
             }
             else if (maySay && MayClaim && (isClaimDue || sinceClaim.ElapsedMilliseconds >= ClaimMs)) isClaimDue = !Say(Claim);
+            else SayRumble();
             if (pending == null) pending = stream.BeginRead(buffer, 0, buffer.Length, null, null);
-            if (!pending.AsyncWaitHandle.WaitOne(timeoutMs)) return null;
+            Stopwatch waited = Stopwatch.StartNew();
+            while (!pending.AsyncWaitHandle.WaitOne((int)Math.Max(0, Math.Min(Teller.LookMs, timeoutMs - waited.ElapsedMilliseconds))))
+            {
+                if (waited.ElapsedMilliseconds >= timeoutMs) return null;
+                Meanwhile();
+                SayRumble();
+            }
             IAsyncResult done = pending;
             pending = null;
             if (stream.EndRead(done) == 0) throw new IOException("The phone disconnected.");
@@ -223,6 +245,19 @@ namespace Padoru
             if (IsPrivate && ModeSync.IdentityOf(report) == null) isLeaving = (report[3] & LeavesBit) != 0; // Its id is in the same place.
             if (IsPrivate && report[0] == PrivateReportId) report[0] = GamepadReportId; // They only differ in that.
             return report;
+        }
+
+        /// <summary>Not while it could be leaving. See <see cref="IsThere"/>.</summary>
+        bool MaySay()
+        {
+            long quietMs = sinceHeard.ElapsedMilliseconds;
+            return IsPrivate && IsPicked && (!sinceHeard.IsRunning || quietMs <= FreshMs || quietMs >= QuietMs);
+        }
+
+        /// <summary>Claims go on as if it weren't there.</summary>
+        void SayRumble()
+        {
+            if (Rumble != null && MaySay() && Write(Rumble.Value)) Rumble = null;
         }
 
         public void Tell(byte message)
@@ -237,10 +272,15 @@ namespace Padoru
             catch (OperationCanceledException) { }
         }
 
-        /// <summary>Returns false if the last one is still on its way, or the phone left.</summary>
         bool Say(byte message)
         {
             sinceClaim.Restart();
+            return Write(message);
+        }
+
+        /// <summary>Returns false if the last one is still on its way, or the phone left.</summary>
+        bool Write(byte message)
+        {
             if (claim != null)
             {
                 if (!claim.IsCompleted) return false;
@@ -249,6 +289,7 @@ namespace Padoru
                 stream.EndWrite(done);
             }
             if (isLeaving || !IsThere()) return false;
+            Said(message);
             claim = stream.BeginWrite(new[] { PrivateReportId, message }, 0, 2, null, null);
             return true;
         }

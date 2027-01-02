@@ -16,7 +16,9 @@ namespace Padoru
             public readonly List<Pad> Pads = new List<Pad>();
             public readonly Dictionary<string, string> Cables = new Dictionary<string, string>();
             public readonly Players Players;
-            public int Real, Plugged, Changes;
+            public int Real, Taken, Plugged, Changes; // Taken is the place of a real one.
+            public Action WhilePlugging;
+            public readonly List<string> Moves = new List<string>();
             public long Now = 100000;
             public Exception Failure;
             public bool HasNoPlace, KeepsNone;
@@ -25,6 +27,7 @@ namespace Padoru
             public World()
             {
                 Players = new Players(PlugIn, () => Real, c => Cables.ContainsKey(c) ? Cables[c] : c, () => Changes++, () => Now, () => !KeepsNone, d => Order.IndexOf(d));
+                Players.Moved += (from, to) => Moves.Add(from + ">" + to);
                 Players.Tend();
             }
 
@@ -32,7 +35,9 @@ namespace Padoru
             {
                 if (Failure != null) throw Failure;
                 Plugged++;
-                int place = HasNoPlace ? 0 : Enumerable.Range(1, 9).First(p => Pads.All(x => x.Place != p));
+                int place = HasNoPlace ? 0 : Enumerable.Range(1, 9).First(p => p != Taken && Pads.All(x => x.Place != p));
+                if (WhilePlugging != null) WhilePlugging();
+                if (place > Players.Max) place = 0;
                 var pad = new Pad { World = this, Place = place };
                 Pads.Add(pad);
                 return pad;
@@ -65,6 +70,7 @@ namespace Padoru
             public World World;
             public int? Place { get; set; }
             public bool Refuses;
+            public Motors Motors { get; set; }
             public ManualResetEvent Busy; // Windows takes its time until this is set.
             public Exception Failure;
             public int Buttons;
@@ -127,6 +133,7 @@ namespace Padoru
 
         public static void Run(Action<string, object, object> check)
         {
+            Rumble(check);
             SlowWindows(check);
             Seats(check);
             Handover(check);
@@ -134,6 +141,7 @@ namespace Padoru
             Full(check);
             Swap(check);
             Reorder(check);
+            FreePlaces(check);
             Numbers(check);
             SavedOrder(check);
             Failures(check);
@@ -172,7 +180,6 @@ namespace Padoru
             w.Run(1500, A, B, C);
             check("moving the first one to the end", "True 1:bb 2:cc 3:aa", w.Players.Move(1, 3) + " " + w.Seats);
             check("and back", "True 1:aa 2:bb 3:cc", w.Players.Move(3, 1) + " " + w.Seats);
-            check("not to a place that has no controller", "False 1:aa 2:bb 3:cc", w.Players.Move(1, 4) + " " + w.Seats);
             check("moving to its own place changes nothing", "False 1:aa 2:bb 3:cc", w.Players.Move(2, 2) + " " + w.Seats);
             w.Players.Report(A, Pressed(1));
             w.Players.Move(1, 2);
@@ -206,6 +213,87 @@ namespace Padoru
             w.Players.Look(1, out presses);
             check("a tap from before the order changed isn't shown at the new place", 0, presses.Sum());
             check("there's nothing to see at a place without a controller", null, w.Players.Look(2, out presses));
+        }
+
+        /// <summary>Windows gives a new controller the lowest free place, so the others have to be filled for a moment.</summary>
+        static void FreePlaces(Action<string, object, object> check)
+        {
+            var w = new World();
+            w.Players.Report(A, Pressed(1));
+            check("a place without a controller can be chosen", true, w.Players.Move(1, 4));
+            check("the phone plays on where it is until then", "1:aa 4", w.Seats + " " + w.Players.Target);
+            w.Run(100, A);
+            check("the last place, with nobody in between", "4:aa 0 1>4", w.Seats + " " + w.Players.Target + " " + string.Join(" ", w.Moves));
+            check("the other controllers are gone", 1, w.Pads.Count);
+            w.Players.Report(A, Pressed(1));
+            check("its buttons reach the new place", ButtonA, w.At(4));
+            w.Run(3 * Players.KeepMs, A);
+            check("it stays there", "4:aa", w.Seats);
+            w.Players.Move(4, 1);
+            w.Run(100, A);
+            check("and back to the first", "1:aa", w.Seats);
+
+            w = new World();
+            foreach (string phone in new[] { A, B }) w.Players.Report(phone, Pressed(0));
+            w.Run(1500, A, B);
+            w.Players.Move(1, 4);
+            w.Run(100, A, B);
+            check("nobody else moves", "2:bb 4:aa", w.Seats);
+            w.Players.Move(2, 1);
+            w.Run(100, A, B);
+            check("into the gap", "1:bb 4:aa", w.Seats);
+            w.Players.Report(C, Pressed(0));
+            w.Run(1500, A, B, C);
+            check("a new phone gets the first free place", "1:bb 2:cc 4:aa", w.Seats);
+            w.Run(20000, A, B, C);
+            check("the order that was saved doesn't undo it", "1:bb 2:cc 4:aa", w.Seats);
+
+            w = new World { Real = 1, Taken = 1 };
+            w.Pads[0].Place = 2;
+            foreach (string phone in new[] { A, B }) w.Players.Report(phone, Pressed(0));
+            w.Run(1500, A, B);
+            check("next to a real one", "2:aa 3:bb", w.Seats);
+            w.Players.Move(2, 1);
+            w.Run(100, A, B);
+            check("its place can't be had", "2:aa 3:bb 0 2", w.Seats + " " + w.Players.Target + " " + w.Pads.Count);
+            w.Real = w.Taken = 0;
+            w.Players.Move(2, 1);
+            w.Run(100, A, B);
+            check("once it's gone, it can", "1:aa 3:bb", w.Seats);
+
+            w = new World { Real = 2, Taken = 2 };
+            w.Players.Report(A, Pressed(0));
+            w.Players.Move(1, 4);
+            w.WhilePlugging = () => w.Taken = 4; // Another one came first.
+            w.Run(100, A);
+            check("if someone else gets it first, nothing changes", "1:aa 0 1", w.Seats + " " + w.Players.Target + " " + w.Pads.Count);
+
+            w = new World();
+            w.Players.Report(A, Pressed(0));
+            w.Players.Move(1, 3);
+            w.Players.Report(A, null);
+            w.Run(100);
+            check("a phone that left isn't moved", "1:- 0 1", w.Seats + " " + w.Players.Target + " " + w.Pads.Count);
+            w.Players.Report(A, Pressed(0));
+            w.Players.Move(1, 3);
+            w.WhilePlugging = () => w.Players.Report(A, null);
+            w.Run(100);
+            check("also if it leaves in the middle", "1:- 1", w.Seats + " " + w.Pads.Count);
+
+            w = new World();
+            w.Players.Report(A, Pressed(0));
+            w.Players.Move(1, 3);
+            w.Failure = new InvalidOperationException();
+            w.Run(100, A);
+            check("a failure leaves everything as it was", "1:aa 0 1", w.Seats + " " + w.Players.Target + " " + w.Pads.Count);
+            w.Failure = null;
+            w.Players.Move(1, 3);
+            w.Players.Move(1, 2);
+            w.Run(100, A);
+            check("the last choice counts", "2:aa", w.Seats);
+            check("no such place", "False False False", w.Players.Move(2, 5) + " " + w.Players.Move(2, 0) + " " + w.Players.Move(3, 1));
+            w.Players.Report(A, null);
+            check("nobody to move", false, w.Players.Move(2, 1));
         }
 
         static void SavedOrder(Action<string, object, object> check)
@@ -416,7 +504,6 @@ namespace Padoru
             check("which is then kept for the other one", "1:- 2:bb", w.Seats);
             w.Players.Report(A, Pressed(1));
             check("who comes back there", "1:aa 2:bb", w.Seats);
-            check("a real controller's place can't be had", false, w.Players.Move(1, 3));
         }
 
         static void Failures(Action<string, object, object> check)
@@ -509,6 +596,31 @@ namespace Padoru
             w.Players.Report(A, null);
             w.Run(2 * Players.KeepMs);
             check("without a plain one, a controller stays as always", "2:-", w.Seats);
+        }
+
+        /// <summary>What the game wants each phone to do, as "large/small".</summary>
+        static void Rumble(Action<string, object, object> check)
+        {
+            var world = new World();
+            Func<string> felt = () => string.Join(" ", new[] { A, B }.Select(c => world.Players.MotorsOf(c)).Select(m => m.Large + "/" + m.Small));
+            world.Run(2000, A);
+            world.Run(2000, A, B);
+            check("nobody feels anything at first", "0/0 0/0", felt());
+            world.Pads.Single(p => p.Place == 1).Motors = new Motors(200, 50);
+            check("only player 1 feels it", "200/50 0/0", felt());
+            world.Pads.Single(p => p.Place == 2).Motors = new Motors(0, 99);
+            check("two at once, each their own", "200/50 0/99", felt());
+            world.Players.Move(1, 2);
+            check("after changing places, it's the other way round", "0/99 200/50", felt());
+            world.Players.Report(A, null);
+            world.Run(1000, B);
+            check("who leaves feels nothing", "0/0 200/50", felt());
+            world.Cables["usb:1"] = B;
+            world.Players.Report("usb:1", Pressed(0));
+            world.Run(500, B, "usb:1");
+            check("only on the connection that's used", "0/0 200/50", world.Players.MotorsOf(B).Large + "/" + world.Players.MotorsOf(B).Small + " " + world.Players.MotorsOf("usb:1").Large + "/" + world.Players.MotorsOf("usb:1").Small);
+            world.Players.Dispose();
+            check("nothing is left after closing", "0/0", world.Players.MotorsOf("usb:1").Large + "/" + world.Players.MotorsOf("usb:1").Small);
         }
     }
 }

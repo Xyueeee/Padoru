@@ -35,6 +35,7 @@ data class Lights(val wifi: Light, val bluetooth: Light, val cable: Light, val c
  * @property isWorking Whether it is.
  * @property inUse Where the input goes. Can be another one than [chosen] until that works.
  * @property isBluetoothSetUp Whether there's a PC that was used over Bluetooth before.
+ * @property hasBluetoothPc Whether there's a PC to call over Bluetooth, also one that was only guessed.
  * @property cable How the PC can be reached through the cable now, or null if it can't.
  * @property isWaiting Whether a better connection was lost and is waited for, although another one works.
  * @property leave Why the PC sent this phone away, if it did, and [left] what it used until then.
@@ -50,6 +51,7 @@ data class ConnectionStatus(
     val wifi: Wifi = Wifi.NONE,
     val bluetooth: Bluetooth = Bluetooth.FINE,
     val isBluetoothSetUp: Boolean = false,
+    val hasBluetoothPc: Boolean = true,
     val cable: Mode? = null,
     val isWaiting: Boolean = false,
     val leave: ModeSync.Leave? = null,

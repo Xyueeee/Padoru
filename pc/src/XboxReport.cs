@@ -84,6 +84,12 @@ namespace Padoru
             return ButtonsOf(xbox) != 0 || xbox[2] > trigger || xbox[3] > trigger || new[] { 4, 6, 8, 10 }.Any(at => Math.Abs((int)BitConverter.ToInt16(xbox, at)) > stick);
         }
 
+        /// <summary>Whether a button or trigger is pressed now that wasn't before. Sticks don't count.</summary>
+        public static bool IsPress(byte[] before, byte[] now)
+        {
+            return (ButtonsOf(now) & ~ButtonsOf(before)) != 0 || new[] { 2, 3 }.Any(at => before[at] == 0 && now[at] != 0);
+        }
+
         public static int MaskOf(string name)
         {
             int button = Array.IndexOf(ButtonNames, name);

@@ -1,6 +1,5 @@
 package com.padoru.controller
 
-import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
@@ -8,15 +7,14 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
-import android.text.TextUtils
 import android.util.Log
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -24,16 +22,17 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.padoru.core.Area
 import com.padoru.core.Hint
+import com.padoru.core.Macro
 import com.padoru.core.MenuPath
 import com.padoru.core.ModeSync
 import com.padoru.core.Page
-import com.padoru.core.Presets
+import com.padoru.core.Profile
+import com.padoru.core.Profiles
 import com.padoru.core.lights
 
 @SuppressLint("MissingPermission")
@@ -44,23 +43,38 @@ class MainActivity : Activity() {
     private lateinit var usb: UsbGamepad
     private lateinit var modes: ModeSync
     private lateinit var pad: PadView
-    private lateinit var lightsView: LightsView
-    private lateinit var words: TextView
+
+    /** The macro whose name is shown. Short ones stay for a moment, or nobody could read them. */
+    private var running: Macro? = null
+    private var runningSinceMs = 0L
+    private val macroOver = Runnable {
+        running = null
+        showStatus()
+    }
     private lateinit var connections: Connections
     private val main = Handler(Looper.getMainLooper())
     private var wasDark = false
 
-    private lateinit var topView: LinearLayout
+    private lateinit var status: StatusView
     private lateinit var menu: MenuView
     private lateinit var connectionPage: ConnectionPage
     private lateinit var settingsPage: SettingsPage
     private lateinit var helpPage: HelpPage
+    private lateinit var layoutPage: LayoutPage
+    private val files = LayoutFiles(this)
+    private lateinit var profiles: Profiles
+    private lateinit var editor: EditorView
+    private lateinit var macrosPage: MacrosPage
+    private lateinit var macroView: MacroView
     private var path = MenuPath()
     private lateinit var guideView: GuideView
 
     /** Null once the first start is over. */
     private var guide: StartGuide? = null
     private var hintUntilMs = 0L
+
+    /** Whether only the controller is there. Then Back mustn't work too easily. */
+    private var isPlaying = true
 
     /** On from Android 13. Older versions call [onBackPressed]. */
     private var onBack: OnBackInvokedCallback? = null
@@ -95,6 +109,8 @@ class MainActivity : Activity() {
                 if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
+        // Android 11 to 14 would still move everything away from it. Before that, hideSystemBars says the same.
+        drawEverywhere()
 
         wasDark = isDark()
         val app = application as PadoruApp
@@ -105,8 +121,10 @@ class MainActivity : Activity() {
         connections = Connections(this, app, ::isInFront).apply {
             onChange = ::showStatus
             onLetGo = { pad.releaseAll() }
+            onLost = { pad.stopMacros() }
             onAdopted = ::showAdopted
             onNext = { connectionPage.showNext(it) }
+            onRumble = { large, small -> if (isPlaying && hasWindowFocus()) app.vibrate.hear(large, small) }
         }
         connectionPage = ConnectionPage(this, app, connections, screen)
         settingsPage = SettingsPage(this, ::open, ::recreate)
@@ -116,56 +134,51 @@ class MainActivity : Activity() {
         val saved = savedInstanceState?.getString(GUIDE)
         if (saved != null || app.isFirstStart && !gamepad.isRemembered) guide = StartGuide(this, app, connections, connectionPage, saved, onChange = ::showGuide)
         else app.isFirstStart = false
-        pad = PadView(this, app.profiles.open(Presets.STANDARD.id)) {
-            connections.send(it)
+        profiles = app.profiles
+        layoutPage = LayoutPage(this, profiles, app.macros, layoutScreen)
+        layoutPage.shown = savedInstanceState?.getString(LAYOUT).orEmpty()
+        editor = EditorView(this, editorScreen)
+        macrosPage = MacrosPage(this, app.macros, ::openMacro)
+        macroView = MacroView(this, app.macros, macroScreen)
+        pad = PadView(this, profiles.current, connections::send).apply {
+            onMacro = ::showMacro
+            onFelt = app.vibrate::press
+            macros = app.macros.byId
         }
+        app.vibrate.rumble = profiles.current.rumble
         val density = resources.displayMetrics.density
-        lightsView = LightsView(this).apply { setOnClickListener { open(Page.CONNECTION) } }
-        words = TextView(this).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            // Always one line in the same place, as LB and RB are next to it on small phones. Longer ones move through it, unless
-            // Android's switch for animations is off.
-            if (ValueAnimator.areAnimatorsEnabled()) {
-                isSingleLine = true
-                ellipsize = TextUtils.TruncateAt.MARQUEE
-                marqueeRepeatLimit = -1
-                isHorizontalFadingEdgeEnabled = true
-                isSelected = true // It only moves then.
-            }
-            // Larger text would cover the buttons below on small phones.
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14 * resources.configuration.fontScale.coerceAtMost(1.3f))
-            setTextColor(getColor(R.color.text))
-            minHeight = (48 * density).toInt()
-            visibility = View.GONE
-            setOnClickListener { onWordsTapped() }
-        }
-        lightsView.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ -> if (words.width != right - left) words.post { words.setWidth(right - left) } }
         val wrap = FrameLayout.LayoutParams.WRAP_CONTENT
-        topView = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(lightsView, LinearLayout.LayoutParams(wrap, wrap))
-            addView(words, LinearLayout.LayoutParams(wrap, wrap))
-            // In the middle of what the camera leaves free, as the controller is.
-            setOnApplyWindowInsetsListener { view, insets ->
-                val cutout = insets.displayCutout
-                view.translationX = ((cutout?.safeInsetLeft ?: 0) - (cutout?.safeInsetRight ?: 0)) / 2f
+        status = StatusView(this).apply {
+            lights.setOnClickListener { open(Page.CONNECTION) }
+            words.setOnClickListener { onWordsTapped() }
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeLights() }
+            setOnApplyWindowInsetsListener { _, insets ->
+                placeLights()
+                hideBarsSoon(insets)
                 insets
             }
         }
         menu = MenuView(this, ::open, ::back, ::closeMenu) {
             helpPage.search = it
             showMenu()
+        }.apply {
+            nameBefore = { layoutPage.name }
+            onName = { layoutPage.typed = it }
+            onNameDone = { layoutPage.rename() }
         }
         guideView = GuideView(this, ::back) { guide?.skip() }
         setContentView(
             FrameLayout(this).apply {
                 addView(pad)
-                addView(topView, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+                addView(status, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.LEFT))
+                addView(editor)
+                addView(macroView)
                 addView(guideView)
                 addView(menu)
             },
         )
+        savedInstanceState?.getString(EDITING)?.let(::edit)
+        savedInstanceState?.getString(MACRO)?.let(::openMacro)
         showMenu()
         if (guide == null && modes.mode.isBluetooth && !connections.hasPermission()) requestPermissions(Connections.BLUETOOTH_PERMISSIONS, REQUEST_PERMISSION)
     }
@@ -189,7 +202,9 @@ class MainActivity : Activity() {
     override fun onStop() {
         main.removeCallbacks(menuRunnable)
         main.removeCallbacks(guideRunnable)
+        main.removeCallbacks(barsRunnable)
         connections.stop()
+        stopRumble()
         super.onStop()
     }
 
@@ -198,11 +213,18 @@ class MainActivity : Activity() {
         outState.putString(MENU, path.toString()) // It stays open when the theme changes.
         outState.putString(TOPIC, helpPage.topic)
         guide?.let { outState.putString(GUIDE, it.toString()) }
+        outState.putString(EDITING, editor.profile?.id)
+        outState.putString(MACRO, macroView.macro?.id)
+        outState.putString(LAYOUT, layoutPage.shown)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars() else pad.releaseAll()
+        if (hasFocus) hideSystemBars() else {
+            pad.releaseAll()
+            macroView.letGo()
+            stopRumble()
+        }
         connections.focusChanged(hasFocus)
     }
 
@@ -218,11 +240,17 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_IMPORT || requestCode == REQUEST_EXPORT) return onFileChosen(requestCode, data?.data ?: return)
         // Both the "turn on" and "make visible" prompts can switch Bluetooth on.
         connections.startBluetooth()
         // The guide already shows what to do next, and still has the button after a no.
         if (requestCode == REQUEST_DISCOVERABLE && guide == null) connectionPage.answeredVisible(resultCode)
         showMenu()
+    }
+
+    private fun onFileChosen(requestCode: Int, file: Uri) {
+        if (requestCode == REQUEST_IMPORT) files.read(file, layoutPage.opening())
+        else layoutPage.export()?.let { files.write(it, file, layoutPage::onExported) }
     }
 
     /** Whether the user is in this app, including its own menus. */
@@ -233,20 +261,30 @@ class MainActivity : Activity() {
     private fun showAdopted() =
         Toast.makeText(this, getString(R.string.mode_adopted, connectionPage.nameOf(modes.mode)), Toast.LENGTH_LONG).show()
 
+    private fun showMacro(macro: Macro?) {
+        main.removeCallbacks(macroOver)
+        val now = SystemClock.uptimeMillis()
+        if (macro == null) {
+            main.postDelayed(macroOver, (runningSinceMs + MACRO_MS - now).coerceAtLeast(0))
+            return
+        }
+        running = macro
+        runningSinceMs = now
+        showStatus()
+    }
+
     private fun showStatus() {
         val shown = lights(connections.summary())
-        lightsView.show(shown, connections.player)
+        status.lights.show(shown, connections.player)
+        editor.showLights(shown, connections.player)
         showMenu()
         val text = connections.words(isInMenu = false)?.let(connectionPage::textOf) ?: when {
             SystemClock.uptimeMillis() < hintUntilMs -> getString(R.string.hint_menu)
             Hint.NO_PC in connections.hints() -> getString(R.string.hint_no_pc)
             connections.hints().isNotEmpty() -> getString(R.string.hint_why)
-            else -> ""
+            else -> running?.let { getString(R.string.macro_active, it.name) }.orEmpty()
         }
-        // This is called all the time, and setting it again would draw the whole screen again.
-        if (words.text.toString() == text) return
-        words.text = text
-        words.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        status.say(text)
     }
 
     /** Does what they say. */
@@ -267,8 +305,85 @@ class MainActivity : Activity() {
     }
 
     private fun back() {
-        if (!path.back()) guide?.back()
+        hideSystemBars() // The swipe can bring them up, and they'd cover what's at the top.
+        if (path.back()) return showMenu()
+        if (editor.isOpen) return editor.back()
+        if (macroView.isOpen) return macroView.back()
+        guide?.back()
         showMenu()
+    }
+
+    private fun edit(id: String) {
+        val saved = profiles.find(id)
+        val draft = profiles.draftOf(id)
+        pad.releaseAll()
+        editor.open(saved ?: draft ?: return, if (saved == null) null else draft, isNew = saved == null)
+        closeMenu()
+    }
+
+    /** Null for a new one. */
+    private fun openMacro(id: String?) {
+        pad.releaseAll()
+        macroView.open(id)
+        closeMenu()
+    }
+
+    private val macroScreen = object : MacroView.Screen {
+        override val profile get() = profiles.current
+
+        override fun changed() {
+            pad.macros = (application as PadoruApp).macros.byId
+        }
+
+        override fun leave() = open(Page.MACROS)
+    }
+
+    /** Whether a layout or a macro is being changed. */
+    private val isEditing get() = editor.isOpen || macroView.isOpen
+
+    private val editorScreen = object : EditorView.Screen {
+        override fun changed(profile: Profile) = profiles.keep(profile)
+
+        override fun save(profile: Profile, name: String) {
+            profiles.save(profile, name)
+            close()
+        }
+
+        override fun leave(profile: Profile) {
+            profiles.drop(profile.id)
+            close()
+        }
+
+        private fun close() {
+            editor.close()
+            pad.profile = profiles.current
+            placeLights()
+            open(Page.LAYOUT)
+        }
+    }
+
+    /** Also takes back what the editor let the user try. The PC says it again if the game goes on. */
+    private fun stopRumble() = (application as PadoruApp).vibrate.run {
+        stop()
+        rumble = profiles.current.rumble
+    }
+
+    /** Where the user put them, or in the middle of what the camera leaves free, as the controller is. */
+    private fun placeLights() {
+        if (pad.width == 0 || pad.height == 0) return
+        val cutout = pad.rootWindowInsets?.displayCutout
+        val left = (cutout?.safeInsetLeft ?: 0).toFloat()
+        val right = (cutout?.safeInsetRight ?: 0).toFloat()
+        status.place(profiles.current, Area(pad.width - left - right, pad.height.toFloat(), left, right))
+    }
+
+    private val barsRunnable = Runnable { hideSystemBars() }
+
+    /** Outside of the game, Android leaves its bars on once they're there. */
+    private fun hideBarsSoon(insets: WindowInsets) {
+        if (Build.VERSION.SDK_INT < 30 || isPlaying || !insets.isVisible(WindowInsets.Type.statusBars())) return
+        main.removeCallbacks(barsRunnable)
+        main.postDelayed(barsRunnable, BARS_MS)
     }
 
     private val guideRunnable = Runnable { showGuide() }
@@ -308,21 +423,31 @@ class MainActivity : Activity() {
         val isOpen = page != null
         if (isOpen && menu.visibility != View.VISIBLE) pad.releaseAll()
         // Not only covered, or a screen reader would still find them.
-        for (view in listOf(pad, topView)) view.visibility = if (isOpen || guide != null) View.INVISIBLE else View.VISIBLE
+        for (view in listOf(pad, status)) view.visibility = if (isOpen || guide != null || isEditing) View.INVISIBLE else View.VISIBLE
+        editor.visibility = if (isOpen || guide != null || !editor.isOpen) View.GONE else View.VISIBLE
+        macroView.visibility = if (isOpen || guide != null || !macroView.isOpen) View.GONE else View.VISIBLE
         guideView.visibility = if (isOpen || guide == null) View.GONE else View.VISIBLE
-        takeBack(isOpen || guide?.canGoBack == true)
+        val isAlone = !isOpen && guide == null && !isEditing
+        if (isAlone != isPlaying) {
+            isPlaying = isAlone
+            stopRumble()
+            hideSystemBars()
+        }
+        takeBack(isOpen || isEditing || guide?.canGoBack == true)
         if (page == null) {
             menu.hide()
             return
         }
         menu.showLights(lights(connections.summary()), connections.player)
         val section = path.section ?: page
-        val name = if (page == Page.ANSWER) helpPage.question else connectionPage.titleOf(page)
+        val name = if (page == Page.ANSWER) helpPage.question else if (page == Page.PROFILE) layoutPage.name else connectionPage.titleOf(page)
         menu.show(page, section, connectionPage.titleOf(section), name, rowsOf(page))
         main.postDelayed(menuRunnable, MENU_MS)
     }
 
     private fun rowsOf(page: Page) = when (page) {
+        Page.LAYOUT, Page.PROFILE, Page.NEW, Page.IMPORT, Page.RENAME, Page.DELETE -> layoutPage.rows(page)
+        Page.MACROS -> macrosPage.rows()
         Page.SETTINGS -> settingsPage.rows()
         Page.THEME -> settingsPage.themes()
         Page.HELP -> helpPage.rows()
@@ -342,7 +467,37 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     @SuppressLint("GestureBackNavigation") // See [takeBack].
     override fun onBackPressed() {
-        if (path.page == null && guide?.canGoBack != true) super.onBackPressed() else back()
+        if (path.page == null && !isEditing && guide?.canGoBack != true) super.onBackPressed() else back()
+    }
+
+    private val layoutScreen = object : LayoutPage.Screen {
+        override fun open(page: Page) = this@MainActivity.open(page)
+
+        override fun back() = this@MainActivity.back()
+
+        override fun edit(id: String) = this@MainActivity.edit(id)
+
+        override fun create(profile: Profile) {
+            profiles.keep(profile) // Or it would be gone if Android closes the app.
+            pad.releaseAll()
+            editor.open(profile, isNew = true, isFirst = true)
+            closeMenu()
+        }
+
+        override fun changed() {
+            pad.profile = profiles.current
+            pad.macros = (application as PadoruApp).macros.byId // An imported one can bring some.
+            placeLights()
+            showMenu()
+        }
+
+        override fun refresh() = showMenu()
+
+        override fun isOpen(page: Page) = path.page == page
+
+        override fun chooseFile() = files.askWhich(REQUEST_IMPORT)
+
+        override fun chooseWhere(name: String) = files.askWhere(name, REQUEST_EXPORT)
     }
 
     private val screen = object : ConnectionPage.Screen {
@@ -382,11 +537,17 @@ class MainActivity : Activity() {
         }
     }
 
+    @Suppress("DEPRECATION") // From Android 15, it's always so.
+    private fun drawEverywhere() {
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
+    }
+
     @Suppress("DEPRECATION") // The replacement needs Android 11.
     private fun hideSystemBars() {
         if (Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.run {
-                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                // While playing, the first swipe only shows the bars. Everywhere else, it goes back.
+                systemBarsBehavior = if (isPlaying) WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE else WindowInsetsController.BEHAVIOR_DEFAULT
                 hide(WindowInsets.Type.systemBars())
             }
         } else {
@@ -403,14 +564,23 @@ class MainActivity : Activity() {
         const val TAG = "Padoru"
         const val MENU = "menu"
         const val MENU_MS = 500L
+        const val MACRO_MS = 1000L
         const val GUIDE = "guide"
         const val TOPIC = "topic"
+        const val EDITING = "editing"
+        const val MACRO = "macro"
+        const val LAYOUT = "layout"
         const val GUIDE_MS = 250L
+
+        /** As long as Android shows them itself while playing. */
+        const val BARS_MS = 3000L
 
         /** Long enough to read it twice. */
         const val HINT_MS = 10_000L
         const val REQUEST_PERMISSION = 1
         const val REQUEST_ENABLE = 2
         const val REQUEST_DISCOVERABLE = 3
+        const val REQUEST_IMPORT = 4
+        const val REQUEST_EXPORT = 5
     }
 }

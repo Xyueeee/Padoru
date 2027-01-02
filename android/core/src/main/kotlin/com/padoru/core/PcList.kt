@@ -33,6 +33,14 @@ object PcList {
      */
     fun isGuess(mode: Mode, hasWifi: Boolean): Boolean = if (mode == Mode.AUTOMATIC) hasWifi else !mode.isBluetooth
 
+    /**
+     * Without the ones that are only remembered while another one with the same name is there, or is the picked one. Padoru on a PC
+     * gets a new id when Windows is installed again, and the old one would stay in the list for good.
+     */
+    fun <W> withoutOld(pcs: List<W>, name: (W) -> String, isThere: (W) -> Boolean, isPicked: (W) -> Boolean): List<W> = pcs.filter { pc ->
+        isThere(pc) || pcs.none { it != pc && name(it).equals(name(pc), ignoreCase = true) && (isThere(it) || isPicked(it)) }
+    }
+
     /** PCs with the same name stay apart, as nothing tells which one is which. */
     fun <W, B> merge(wifi: List<Pair<String, W>>, bluetooth: List<Pair<String, B>>): List<Entry<W, B>> {
         val rest = bluetooth.toMutableList()

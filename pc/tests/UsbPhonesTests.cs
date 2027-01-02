@@ -6,6 +6,9 @@ namespace Padoru
     {
         public static void Run(Action<string, object, object> check)
         {
+            check("the question of the latency test", "506164010d2a", Hex.Text(UsbPhones.QuestionOf(42)));
+            check("its answer", "2a3412", Hex.Text(UsbPhones.AnswerIn(Hex.Parse("506164010e2a3412"))));
+            check("not something else of that size", true, UsbPhones.AnswerIn(Hex.Parse("5061640108020304")) == null && UsbPhones.AnswerIn(new byte[UsbPhones.ReportSize]) == null);
             check("accessory mode", true, UsbPhones.IsAccessory(@"USB\VID_18D1&PID_2D00\ABC"));
             check("accessory mode with debugging, as a path", true, UsbPhones.IsAccessory(@"\\?\usb#vid_18d1&pid_2d01&mi_00#7&1&0&0000#{x}"));
             check("another Google device isn't", false, UsbPhones.IsAccessory(@"USB\VID_18D1&PID_4EE8\ABC"));
@@ -15,6 +18,12 @@ namespace Padoru
             // What phones say about themselves over USB.
             foreach (string[] said in new[] { new[] { "OPPO A96", "OPPO A96" }, new[] { "SAMSUNG_Android", "SAMSUNG Android" }, new[] { " Pixel 9 ", "Pixel 9" }, new[] { "Android", null }, new[] { "MTP", null }, new[] { "", null } })
                 check("the phone's name from \"" + said[0] + "\"", said[1], UsbSetup.NameFrom(said[0]));
+            // What the cable's setup calls a phone: its name here, then what Windows knows, and only then what its driver is called.
+            check("a phone's name here comes first", "My phone", UsbSetup.NameToShow("My phone", "OPPO A96", "OPPO A96", false));
+            check("a phone in MIDI mode has its own name", "OPPO A96", UsbSetup.NameToShow(null, "OPPO A96", "2- MIDI function", true));
+            check("a phone without a name here yet", "OPPO A96", UsbSetup.NameToShow(DeviceBook.Unnamed, "OPPO A96", "MIDI function", true));
+            check("a driver's name that's the phone's", "Pixel 9", UsbSetup.NameToShow(null, null, "Pixel 9", false));
+            check("never just \"MIDI function\"", "Android phone", UsbSetup.NameToShow(null, null, "MIDI function", true));
             check("not its debugging", false, UsbSetup.IsAccessoryData(@"USB\VID_18D1&PID_2D01&MI_01\7&1&0&0001",
                 new[] { @"USB\MS_COMP_WINUSB", @"USB\Class_ff&SubClass_42&Prot_01" }));
             check("not the whole phone", false, UsbSetup.IsAccessoryData(@"USB\VID_18D1&PID_2D01\ABC", new[] { @"USB\COMPOSITE" }));

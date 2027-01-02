@@ -23,8 +23,11 @@ namespace Padoru
 
         readonly SafeFileHandle bus;
         readonly int serial;
+        readonly RumbleReader rumble;
 
         public int? Place { get; private set; }
+
+        public Motors Motors { get { return rumble.Motors; } }
 
         /// <summary>
         /// Waits until Windows is ready for it, or isClosing. Never gives up on one to make another, because while Windows is
@@ -49,6 +52,7 @@ namespace Padoru
                 throw;
             }
             Controllers.SetOurs(serial, true);
+            rumble = new RumbleReader(path, serial);
             while (!isClosing() && !(Call(WaitReady, serial) && Centre()))
             {
                 Log.Write("Waiting for Windows to start the virtual XInput controller.");
@@ -92,6 +96,7 @@ namespace Padoru
 
         public void Dispose()
         {
+            rumble.Dispose(); // First, as the driver shouldn't lose a controller that it's still asked about.
             Call(Unplug, serial);
             Controllers.SetOurs(serial, false);
             bus.Dispose();

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Threading;
 
@@ -62,7 +61,6 @@ namespace Padoru
             bool isPrecise = false;
             while (!over.WaitOne(!isOn ? IdleMs : isSlow ? SlowMs : FastMs))
             {
-                // Otherwise Windows only looks at the time every 16 ms. That costs a little power, so only while it's seen.
                 if (isPrecise != (isOn && !isSlow)) Precise(isPrecise = !isPrecise);
                 if (!isOn) continue;
                 var now = new byte[Players.Max][];
@@ -75,7 +73,7 @@ namespace Padoru
                 latest = now;
                 if (Interlocked.Exchange(ref isWaiting, 1) != 0) continue;
                 Interlocked.Exchange(ref askedMs, clock.ElapsedMilliseconds);
-                dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(Draw));
+                dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(Draw)); // Anything lower waits for the mouse, and can wait long.
             }
             if (isPrecise) Precise(false);
         }
@@ -107,8 +105,8 @@ namespace Padoru
 
         static void Precise(bool isPrecise)
         {
-            if (isPrecise) timeBeginPeriod(1);
-            else timeEndPeriod(1);
+            if (isPrecise) Precision.Begin();
+            else Precision.End();
         }
 
         public void Dispose()
@@ -116,10 +114,5 @@ namespace Padoru
             isOn = false;
             over.Set();
         }
-
-        [DllImport("winmm.dll")]
-        static extern int timeBeginPeriod(int ms);
-        [DllImport("winmm.dll")]
-        static extern int timeEndPeriod(int ms);
     }
 }

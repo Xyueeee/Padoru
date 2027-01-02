@@ -11,8 +11,13 @@ $expected = [regex]::Match((Get-Content "$src\DriverInstaller.cs" -Raw), 'Sha256
 if ((Get-FileHash $driver -Algorithm SHA256).Hash -ne $expected) { throw "Unexpected ViGEmBus installer: $driver" }
 $bundle = "/resource:$driver,ViGEmBus.exe", "/resource:$PSScriptRoot\driver\LICENSE-ViGEmBus.txt,ViGEmBus.txt"
 
-& $csc /nologo /warnaserror $bundle /out:$out\Tests.exe "$src\XboxReport.cs" "$src\WifiMessage.cs" "$src\PairingKey.cs" "$src\WifiHost.cs" `
-    "$src\Pairings.cs" "$src\Questions.cs" "$src\Persistent.cs" "$src\Watcher.cs" "$src\Players.cs" "$src\Flash.cs" "$src\Feedback.cs" "$src\Places.cs" "$src\History.cs" "$src\Settings.cs" "$src\SafeFile.cs" "$src\Guides.cs" "$src\DeviceBook.cs" "$src\Controllers.cs" "$src\DriverInstaller.cs" `
+# The same text and icons as in the phone app.
+$root = Split-Path $PSScriptRoot
+$named = [regex]::Matches((Get-Content "$root\help\Help.txt" -Raw), '\[(\w+)\]') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique
+$help = @("/resource:$root\help\Help.txt,Help.txt") + ($named | ForEach-Object { "/resource:$root\android\app\src\main\res\drawable\ic_$_.xml,ic_$_.xml" })
+
+& $csc /nologo /warnaserror $bundle $help /out:$out\Tests.exe "$src\XboxReport.cs" "$src\WifiMessage.cs" "$src\PairingKey.cs" "$src\WifiHost.cs" `
+    "$src\Pairings.cs" "$src\Questions.cs" "$src\Persistent.cs" "$src\Watcher.cs" "$src\Players.cs" "$src\Flash.cs" "$src\Feedback.cs" "$src\RumbleTest.cs" "$src\Latency.cs" "$src\UpdateRate.cs" "$src\Precision.cs" "$src\Places.cs" "$src\History.cs" "$src\Settings.cs" "$src\SafeFile.cs" "$src\Guides.cs" "$src\DeviceBook.cs" "$src\Controllers.cs" "$src\DriverInstaller.cs" `
     "$src\Devices.cs" "$src\WinUsb.cs" "$src\UsbPhones.cs" "$src\CableUse.cs" "$src\Handover.cs" "$src\LinkLog.cs" "$src\UsbSetup.cs" "$src\Log.cs" "$src\Admin.cs" "$src\PhonePad.cs" "$src\BluetoothPhones.cs" "$src\Hiding.cs" "$src\BluetoothEntries.cs" `
     "$src\Wired.cs" "$src\ModeSync.cs" "$src\Adoptions.cs" "$src\FocusKeeper.cs" "$src\Tethering.cs" "$src\NetworkBook.cs" "$src\MidiFraming.cs" "$src\MidiPort.cs" "$PSScriptRoot\tests\*.cs"
 if ($LASTEXITCODE) { exit 1 }
@@ -23,7 +28,7 @@ if ($LASTEXITCODE) { exit 1 }
 $wpf = "$(Split-Path $csc)\WPF"
 $icons = "/resource:$PSScriptRoot\icons\Black.ico,Black.ico", "/resource:$PSScriptRoot\icons\White.ico,White.ico"
 $xaml = Get-ChildItem "$src\ui\*.xaml" | ForEach-Object { "/resource:$($_.FullName),$($_.Name)" }
-& $csc /nologo /warnaserror /optimize /target:winexe /platform:x64 "/win32manifest:$PSScriptRoot\app.manifest" "/win32icon:$PSScriptRoot\icons\Padoru.ico" $bundle $icons $xaml `
+& $csc /nologo /warnaserror /optimize /target:winexe /platform:x64 "/win32manifest:$PSScriptRoot\app.manifest" "/win32icon:$PSScriptRoot\icons\Padoru.ico" $bundle $help $icons $xaml `
     "/lib:$wpf" /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll `
     /out:$out\Padoru.exe "$src\*.cs" "$src\ui\*.cs"
 if ($LASTEXITCODE) { exit 1 }

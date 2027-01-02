@@ -2,11 +2,19 @@ package com.padoru.controller
 
 import android.app.Application
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import com.padoru.core.FirstStart
+import com.padoru.core.Macros
 import com.padoru.core.Mode
 import com.padoru.core.ModeSync
 import com.padoru.core.ProfileStore
+import com.padoru.core.Profiles
+import com.padoru.core.SavedGroups
 import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
 
 class PadoruApp : Application() {
     val modes by lazy {
@@ -27,7 +35,26 @@ class PadoruApp : Application() {
     val gamepad by lazy { BluetoothGamepad(this, modes, wifi.phoneId) }
     val wifi by lazy { WifiGamepad(this, modes) }
     val usb by lazy { UsbGamepad(this, modes, wifi.phoneId) }
-    val profiles by lazy { ProfileStore(File(filesDir, "profiles")) }
+    val vibrate by lazy { Vibrate(this) }
+    val profiles by lazy {
+        val prefs = getSharedPreferences("profiles", Context.MODE_PRIVATE)
+        Profiles(
+            ProfileStore(File(filesDir, "profiles")),
+            prefs.getString("chosen", null),
+            disk, ::newId,
+            onChosen = { prefs.edit().putString("chosen", it).apply() },
+            onFailed = ::sayNotSaved,
+        )
+    }
+    val groups by lazy { SavedGroups(ProfileStore(File(filesDir, "groups")), disk, ::newId, ::sayNotSaved) }
+    val macros by lazy { Macros(File(filesDir, "macros"), disk, ::newId, ::sayNotSaved) }
+    private val disk by lazy { Executors.newSingleThreadExecutor() }
+
+    private fun newId() = UUID.randomUUID().toString().replace("-", "").take(16)
+
+    private fun sayNotSaved() {
+        Handler(Looper.getMainLooper()).post { Toast.makeText(this, getString(R.string.not_saved), Toast.LENGTH_LONG).show() }
+    }
 
     /** Whether the guide of the first start is still open. */
     var isFirstStart: Boolean

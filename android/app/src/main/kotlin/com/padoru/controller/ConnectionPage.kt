@@ -70,6 +70,13 @@ class ConnectionPage(private val context: Context, app: PadoruApp, private val c
             Page.HELP_FILES -> R.string.files_title
             Page.HELP_PAIR -> R.string.pair_new
             Page.HELP_PERMISSION -> R.string.fix_permission
+            Page.LAYOUT -> R.string.layout
+            Page.PROFILE -> R.string.edit
+            Page.NEW -> R.string.new_layout
+            Page.IMPORT -> R.string.import_layout
+            Page.RENAME -> R.string.rename
+            Page.DELETE -> R.string.delete_layout
+            Page.MACROS -> R.string.macros
             Page.SETTINGS -> R.string.settings
             Page.THEME -> R.string.theme
             Page.HELP, Page.ANSWER -> R.string.help
@@ -93,7 +100,7 @@ class ConnectionPage(private val context: Context, app: PadoruApp, private val c
                 screen.openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)), Settings.ACTION_SETTINGS)
             },
         )
-        Page.SETTINGS, Page.THEME, Page.HELP, Page.ANSWER -> emptyList()
+        Page.LAYOUT, Page.PROFILE, Page.NEW, Page.IMPORT, Page.RENAME, Page.DELETE, Page.MACROS, Page.SETTINGS, Page.THEME, Page.HELP, Page.ANSWER -> emptyList()
     }
 
     private fun overview(): List<Row> {
@@ -110,7 +117,8 @@ class ConnectionPage(private val context: Context, app: PadoruApp, private val c
                 Light.OFF, Light.READY -> R.color.soft
             }
             return Row(
-                key, text(title), if (how == null || state != RowState.USE) name else text(R.string.group_with_mode, name, nameOf(how)), icon, color,
+                key, text(title), if (how == null || state != RowState.USE) name else text(R.string.group_with_mode, name, nameOf(how)), icon,
+                color = if (state == RowState.CODE) R.color.soft else color, // Nothing is wrong, it's only the next step.
                 iconColor = when (light) {
                     Light.OFF -> R.color.light_off
                     Light.READY -> R.color.text
@@ -253,21 +261,28 @@ class ConnectionPage(private val context: Context, app: PadoruApp, private val c
     private fun pcs(): List<Row> {
         connections.lookForPcs()
         val mayUseBluetooth = connections.hasPermission() && !gamepad.isOff
-        val nearby = (wifi.nearby + wifi.paired + listOfNotNull(wifi.target)).filter { it.name.isNotEmpty() }.distinctBy { it.id }
+        val nearby = wifi.nearby
+        val there = nearby.map { it.id }.toSet()
+        val known = PcList.withoutOld(
+            (nearby + wifi.paired + listOfNotNull(wifi.target)).filter { it.name.isNotEmpty() }.distinctBy { it.id },
+            name = { it.name }, isThere = { it.id in there }, isPicked = { it.id == wifi.target?.id },
+        )
         val computers = if (mayUseBluetooth) gamepad.pairedComputers else emptyList()
         val current = if (mayUseBluetooth && (modes.mode.isBluetooth || wifi.target == null)) gamepad.lastPc else null
-        val found = PcList.merge(nearby.map { it.name to it }, computers.map { nameOf(it.name) to it }).map { pc ->
+        val found = PcList.merge(known.map { it.name to it }, computers.map { nameOf(it.name) to it }).map { pc ->
             val isCurrent = if (current != null) pc.bluetooth == current else pc.wifi != null && pc.wifi?.id == wifi.target?.id
-            Row(pc.wifi?.id ?: pc.bluetooth?.address ?: pc.name, pc.name, icon = R.drawable.ic_pc, iconColor = R.color.text, end = if (isCurrent) End.CHOSEN else End.NOT_CHOSEN).onTap { use(pc) }
+            Row(pc.wifi?.id ?: pc.bluetooth?.address ?: pc.name, pc.name, icon = R.drawable.ic_pc, iconColor = R.color.text, end = if (isCurrent) End.CHOSEN else End.NOT_CHOSEN, isName = true).onTap { use(pc) }
         }
         return found.ifEmpty { listOf(note("none", text(R.string.pcs_none))) } +
             Row("pair", text(R.string.pair_new), end = End.ARROW).onTap(::pairNewPc) +
             Row("unpair", text(R.string.unpair), end = End.ARROW).onTap { screen.open(Page.UNPAIR) }
     }
 
-    private fun pairedPcs() = wifi.paired.map { pc ->
-        Row(pc.id, nameOf(pc.name.ifEmpty { null }), text(R.string.mode_wifi), R.drawable.ic_pc, iconColor = R.color.text).onTap {
-            connections.unpair(pc)
+    /** One row for each name, as the same PC can be remembered more than once. See [PcList.withoutOld]. */
+    private fun pairedPcs() = wifi.paired.groupBy { it.name.lowercase().ifEmpty { it.id } }.values.map { same ->
+        val pc = same.first()
+        Row(pc.id, nameOf(pc.name.ifEmpty { null }), text(R.string.mode_wifi), R.drawable.ic_pc, iconColor = R.color.text, isName = true).onTap {
+            same.forEach(connections::unpair)
             say(text(R.string.unpaired))
         }
     } + bluetoothSettings()
@@ -294,7 +309,7 @@ class ConnectionPage(private val context: Context, app: PadoruApp, private val c
     private fun note(key: String, what: String) = Row(key, what, isNote = true)
 
     private fun noteOf(words: Words): Row {
-        val row = Row("words", textOf(words), color = R.color.light_ask, isNote = true)
+        val row = Row("words", textOf(words), color = if (words == Words.CODE) R.color.text else R.color.light_ask, isNote = true)
         return if (words == Words.CODE || words == Words.UNSUPPORTED || words == Words.ADD) row else row.onTap { solve(words) }
     }
 

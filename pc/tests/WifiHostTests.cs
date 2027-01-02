@@ -54,6 +54,10 @@ namespace Padoru
             check("wifi mode to the phone", "506164010911121314151617182122232425262728020100000201026f1a1f29966a83c4",
                 Hex.Text(WifiMessage.Mode(PcId, Session, 258, new byte[] { 2, 1, 2 }, Key)));
 
+            check("wifi question of the latency test", "506164010d11121314151617182122232425262728020100002aaf4baf6282b94e59", Hex.Text(WifiMessage.Question(PcId, Session, 258, 42, Key)));
+            byte[] answer = WifiMessage.AnswerTo(PhoneId, Session, 258, Hex.Parse("2a3412"), Key);
+            check("wifi answer to it", "506164010e01020304050607082122232425262728020100002a3412e5c7d4768a4b292b", Hex.Text(answer));
+            check("wifi reads the answer", "2a3412 True False", Hex.Text(WifiMessage.Read(answer).Answer) + " " + WifiMessage.Read(answer).IsSignedWith(Key) + " " + WifiMessage.Read(answer).IsInput);
             check("wifi player number to the phone", "506164010c11121314151617182122232425262728020100000280ffa1b8fa654416eaab",
                 Hex.Text(WifiMessage.Feedback(PcId, Session, 258, new Feedback(2, 128, 255), Key)));
 
@@ -83,6 +87,7 @@ namespace Padoru
             var host = new WifiHost(PcId, keys, delegate { }, () => now) { OnMode = (id, state) => heard.Add(Hex.Text(state)) };
             byte[] session = SessionIn(Send(host, Hex.Parse(Join))[0]), state1 = { 4, 1, 0 };
             check("wifi no mode before it's connected", true, host.Mode(PhoneId, state1) == null);
+            check("wifi nor a question", true, host.Question(PhoneId, 1) == null);
             check("wifi nor a player number", true, host.Feedback(PhoneId, new Feedback(1)) == null);
             check("wifi nobody is there yet", 0, host.Present().Count);
             Send(host, WifiMessage.Mode(PhoneId, session, 1, state1, new byte[32]));

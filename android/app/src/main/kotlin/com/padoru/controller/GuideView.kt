@@ -50,7 +50,7 @@ class GuideView(context: Context, onBack: () -> Unit, onSkip: () -> Unit) : Fram
         contentDescription = context.getString(R.string.back)
         setOnClickListener { onBack() }
     }
-    private val title = label(20f, R.color.text, isBold = true).apply { maxLines = 1 }
+    private val title = label(20f, R.color.text, isBold = true).apply { keepOnOneLine() }
     private val skip = button(R.color.soft, null).apply {
         text = context.getString(R.string.skip)
         setOnClickListener { onSkip() }

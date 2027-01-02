@@ -14,7 +14,13 @@ Xbox controller support.
 
 ## Features
 
-- Two sticks, D-pad, ABXY, bumpers, triggers, stick clicks, Back, Start and Guide
+- Two sticks, D-pad, ABXY, bumpers, triggers, stick clicks, View, Menu and Home
+- Layout editor: move, resize, group, add and remove buttons, start from a template, and keep several layouts
+- Layouts as files, to keep them safe or use them on another phone
+- Triggers that press fully at a touch, or work like a gas pedal
+- Vibration for your presses, and rumble from the game
+- Turbo with its own speed for each button
+- Macros, recorded or built from blocks, started by extra keys M1 to M8 or by buttons pressed together
 - Pairs as a standard Bluetooth gamepad, without a PC app
 - Xbox mode, where the PC app presents the phone as an Xbox 360 controller
 - Up to 4 players, each with their own phone or a real controller, in the order you choose
@@ -22,6 +28,7 @@ Xbox controller support.
 - Wi-Fi connection through the PC app
 - Switches to the best connection by itself, or stays on the one you choose
 - Stays quiet on networks that aren't your own
+- Controller tester in the PC app, with a rumble and a latency test
 - Setup shown step by step and a help with search, in both apps
 - Dark and light theme in both apps
 
@@ -52,20 +59,48 @@ To check that it works, press <kbd>Win</kbd>+<kbd>R</kbd> and run `joy.cpl`.
 Gamepad test websites work too. In Xbox mode they only react while the browser is the window in front, and the phone and
 the Xbox controller can each have their own tab on the page.
 
+### Layouts and macros
+
+Tap the icons at the top, then **Layout** and **New layout**. Pick a template, change it, save it, and make it the active one. The
+options icon has the trigger type, vibration and turbo, for the whole layout or for the buttons you selected.
+
+**Export layout** saves a layout and its macros as a file, on the phone or in a place like Google Drive. To use it on another phone,
+choose **Import layout** there.
+
+![The layout editor](docs/screenshot-editor.png)
+
+**Macros** in the menu records what you press, or lets you add blocks one by one. Recordings become blocks too. To start one while you
+play, open your layout in the editor and choose **Macros** in its options.
+
+![The macro editor](docs/screenshot-macro.png)
+
+A macro can be up to 60 seconds and 300 blocks long. For something longer, end it with an extra key that starts the next macro.
+
+Some online games don't allow turbo or macros and can ban you, so check their rules first.
+
 ### Xbox mode
 
 Run `Padoru.exe` on the PC with the phone connected, then start the game. It doesn't need installing, but it uses the
 [ViGEmBus](https://github.com/nefarius/ViGEmBus) driver and offers to install the bundled copy if it's missing.
 
-It asks for administrator rights at startup. Only WinUSB needs them, so everything else works after a **No**.
+It asks for administrator rights at startup. WinUSB needs them, and so does hiding phones that are away. After a **No**, Wi-Fi
+still works, but a phone that was hidden can't connect over Bluetooth.
 
 **Add a phone** shows each way to connect step by step. The other pages are in the menu at the top left:
 
-- **Controllers** shows who's which player and what's pressed. Drag phones, or use the arrows, to change their order.
+- **Devices** lists your phones, and has the settings of each one.
+- **Controllers** shows who's which player and what's pressed, and can test rumble and latency. Drag a phone, or use the arrows, to
+  move it to any place from P1 to P4, also a free one.
 - **Settings** has the theme (the same as Windows, dark or light) and can add a **Log** to the menu, which shows what happened since the start.
 - **Help** has answers to common problems, and a search.
 
 ![The Controllers page of the PC app](docs/screenshot-pc.png)
+
+**Test latency** measures how long your presses take from the touch until games can see them, and shows whether the phone, the
+connection or the PC takes the time. The picture is an example. External controllers don't tell when a button was pressed, so for
+them Padoru tests how often they send updates.
+
+![The latency test of the PC app](docs/screenshot-latency.png)
 
 ### Wi-Fi
 
@@ -122,11 +157,12 @@ Without `Padoru.exe`, only Bluetooth works. **DirectInput (Plain)**, under **Blu
 ## Known limitations
 
 - Android only lets the app on screen act as a gamepad, so switching apps disconnects it until you return.
-- Windows lets games see 4 controllers, external ones included. It decides which players those are, so only phones can
-  trade places.
+- Most games only see 4 controllers, external ones included. Windows decides which players those are, so Padoru
+  can move phones, but not external controllers. When a phone moves to a free place, the game sees its controller leave and another
+  one join.
 - In Bluetooth mode, opening quick settings or notifications disconnects the controller until you return.
-- Triggers are either fully pressed or released.
-- There's no rumble.
+- With **DirectInput (Plain)**, triggers are only fully pressed or released, and games can't make the phone rumble.
+- Some phones can only turn their vibration on and off, so every strength feels the same on them.
 - The phone can't wake a sleeping PC. Android tells PCs that its Bluetooth gamepads can't, and apps can't change that.
 - With Xbox mode on over Bluetooth, games also see the phone's own gamepad. It stays idle, unless the phone was paired
   before v1.1. In that case games may react twice to each press, until you remove it on both sides and pair again.
@@ -153,9 +189,10 @@ Phone app ──Bluetooth HID──> Windows ──> games that accept any gamep
 
 | Folder | Contents |
 |---|---|
-| [`android/core`](android/core) | Controller logic in plain Kotlin: layout, touch handling, choosing the connection, and the message formats |
-| [`android/app`](android/app) | The Android app: controller screen, Bluetooth, Wi-Fi and USB |
+| [`android/core`](android/core) | Controller logic in plain Kotlin: layouts, touch handling, turbo, macros, choosing the connection, and the message formats |
+| [`android/app`](android/app) | The Android app: controller screen, editors, vibration, Bluetooth, Wi-Fi and USB |
 | [`pc`](pc) | `Padoru.exe`, the Windows app for Xbox mode, Wi-Fi and USB |
+| [`help`](help) | The questions and answers that both apps show under Help |
 | [`docs`](docs) | The logo and the screenshots |
 
 The phone's report format is defined in
@@ -197,8 +234,13 @@ Run `release.ps1` in the main folder. It tests and builds both apps, signs the A
 
 - Built with [Claude](https://claude.com/product/claude-code) Opus 5.6
 - [ViGEmBus](https://github.com/nefarius/ViGEmBus) by [Nefarius](https://github.com/nefarius), the virtual controller
-  driver behind Xbox mode
+  driver behind Xbox mode. It's the only driver that comes with Padoru.
+- [WinUSB](https://learn.microsoft.com/windows-hardware/drivers/usbcon/introduction-to-winusb-for-developers) by Microsoft, the driver for the recommended
+  cable connection. It's part of Windows, like those for MIDI, USB Tethering and Bluetooth.
+- [Android Open Accessory](https://source.android.com/docs/core/interaction/accessories/protocol) by Google, which lets the phone
+  talk to the PC over the cable without USB debugging
 - [Kotlin](https://kotlinlang.org) by JetBrains
+- [Gradle](https://gradle.org), and for the tests [JUnit](https://junit.org) and [JSON-java](https://github.com/stleary/JSON-java)
 
 ## License
 

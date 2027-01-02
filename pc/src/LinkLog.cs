@@ -15,6 +15,7 @@ namespace Padoru
         readonly Func<long> clock;
         readonly Action<string, string> write;
         readonly Dictionary<string, Link> links = new Dictionary<string, Link>(); // By connection.
+        readonly HashSet<string> unwanted = new HashSet<string>(); // Those that came while another was chosen. Said once, as they can come and go all the time.
 
         /// <param name="clock">Milliseconds since any fixed point.</param>
         /// <param name="write">Takes a text and the phone that it's about.</param>
@@ -38,16 +39,19 @@ namespace Padoru
                 {
                     if (link == null) return;
                     links.Remove(connection);
+                    if (unwanted.Contains(connection)) return;
                     text = "ended after " + Length(now - link.Started) + ". " + link.Count + " reports, longest gap " + link.Gap + " ms.";
                 }
                 else if (link == null)
                 {
                     links[connection] = link = new Link { Started = now, Last = now, IsTaken = isTaken };
-                    text = isTaken ? "input arrives." : "input arrives, but another connection is chosen.";
+                    if (isTaken) text = "input arrives.";
+                    else if (unwanted.Add(connection)) text = "input arrives, but another connection is chosen.";
                 }
                 else if (link.IsTaken != isTaken) text = isTaken ? "used again." : "not used any more, as the chosen connection works.";
                 if (isThere)
                 {
+                    if (isTaken) unwanted.Remove(connection);
                     link.Gap = Math.Max(link.Gap, now - link.Last);
                     link.Last = now;
                     link.Count++;

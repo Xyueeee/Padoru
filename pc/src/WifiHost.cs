@@ -166,6 +166,7 @@ namespace Padoru
                 {
                     if (Accept(message)) OnMode(message.PhoneId, message.State);
                 }
+                else if (message.Answer != null) Accept(message);
                 else if (message.IsUnpair)
                 {
                     if (!Accept(message)) return null;
@@ -205,6 +206,16 @@ namespace Padoru
             {
                 Session session;
                 return sessions.TryGetValue(phoneId, out session) ? WifiMessage.Feedback(pcId, session.Id, ++session.SentCounter, feedback, keys[phoneId]) : null;
+            }
+        }
+
+        /// <summary>Asks a connected phone to answer. Null if it isn't connected.</summary>
+        public byte[] Question(string phoneId, byte number)
+        {
+            lock (keys)
+            {
+                Session session;
+                return sessions.TryGetValue(phoneId, out session) ? WifiMessage.Question(pcId, session.Id, ++session.SentCounter, number, keys[phoneId]) : null;
             }
         }
 

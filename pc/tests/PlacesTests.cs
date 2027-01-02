@@ -36,10 +36,13 @@ namespace Padoru
             Func<string, string> same = c => c;
             check("all 4 places are always there", "1 Free -, 2 Free -, 3 Free -, 4 Free -", Text(Places.List(new Player[0], none, same)));
             check("a controller that's ready for a phone", "1 Ready -, 2 Free -, 3 Free -, 4 Free -", Text(Places.List(new[] { Used(1, null) }, none, same)));
-            check("phones can trade places", "1 Phone " + A + " down, 2 Phone " + B + " up, 3 Free -, 4 Free -", Text(Places.List(new[] { Used(1, A), Used(2, B) }, none, same)));
+            check("phones can trade places", "1 Phone " + A + " down, 2 Phone " + B + " up down, 3 Free -, 4 Free -", Text(Places.List(new[] { Used(1, A), Used(2, B) }, none, same)));
             var real = new List<Controller> { new Controller { Place = 2, Name = "8BitDo" } };
-            check("but not with a real controller", "1 Phone " + A + " down, 2 Other 8BitDo, 3 Phone " + B + " up, 4 Free -",
+            check("but not with a real controller", "1 Phone " + A + " down, 2 Other 8BitDo, 3 Phone " + B + " up down, 4 Free -",
                 Text(Places.List(new[] { Used(1, A), Used(3, B) }, real, same)));
+            check("free places can be taken", "3 Phone " + A + " up down", Text(Places.List(new[] { Used(3, A) }, none, same).Where(p => p.Kind == PlaceKind.Phone)));
+            check("nowhere to go", "1 Phone " + A + ", 2 Other 8BitDo, 3 Other 8BitDo, 4 Other 8BitDo",
+                Text(Places.List(new[] { Used(1, A) }, new[] { 2, 3, 4 }.Select(n => new Controller { Place = n, Name = "8BitDo" }), same)));
             real.Add(new Controller { Place = 0, Name = "New" });
             real.Add(new Controller { Place = 2, Name = "Blinks" });
             check("one that Windows didn't number yet isn't shown at a wrong place", "2 Other 8BitDo", Text(Places.List(new Player[0], real, same).Where(p => p.Kind == PlaceKind.Other)));

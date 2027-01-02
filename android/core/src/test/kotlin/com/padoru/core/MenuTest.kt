@@ -15,6 +15,15 @@ class MenuTest {
     private fun check(wifi: RowState, bluetooth: RowState, cable: RowState, status: ConnectionStatus) =
         assertEquals(RowStates(wifi, bluetooth, cable), rowStates(status))
 
+    @Test fun `without a PC, nothing is connecting`() {
+        val bluetooth = ConnectionStatus(Mode.BLUETOOTH, Connection.BLUETOOTH, hasBluetoothPc = false)
+        assertEquals(RowState.NOT_CONNECTED, rowStates(bluetooth).bluetooth)
+        assertEquals(RowState.CONNECTING, rowStates(bluetooth.copy(hasBluetoothPc = true)).bluetooth)
+        assertEquals(RowState.NOT_ALLOWED, rowStates(bluetooth.copy(bluetooth = Bluetooth.NO_PERMISSION)).bluetooth)
+        assertEquals(RowState.NOT_CONNECTED, rowStates(ConnectionStatus(Mode.WIFI, Connection.WIFI)).wifi)
+        assertEquals(RowState.CONNECTING, rowStates(ConnectionStatus(Mode.WIFI, Connection.WIFI, wifi = Wifi.SEARCHING)).wifi)
+    }
+
     @Test fun `nothing is set up yet`() = check(RowState.NOT_SET_UP, RowState.NOT_SET_UP, RowState.NOT_CONNECTED, fresh)
 
     @Test fun `in use, ready and connecting`() {
@@ -188,5 +197,11 @@ class MenuTest {
         assertEquals(Page.HELP, path.section)
         assertTrue(path.back())
         assertEquals(Page.HELP, path.page)
+    }
+
+    @Test fun `the pages about the layout`() {
+        for (page in listOf(Page.NEW, Page.PROFILE)) assertEquals(Page.LAYOUT, page.parent)
+        for (page in listOf(Page.RENAME, Page.DELETE)) assertEquals(Page.PROFILE, page.parent)
+        assertNull(Page.LAYOUT.parent)
     }
 }

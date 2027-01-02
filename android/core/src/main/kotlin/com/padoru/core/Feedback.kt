@@ -30,6 +30,9 @@ data class Feedback(val player: Int, val large: Int, val small: Int, val lacksAd
             return if (player > MAX_PLAYER) null else Feedback(player, large, small, lacksAdmin = first != player)
         }
 
+        /** Whether this is about the motors. */
+        fun isRumble(byte: Byte) = byte.toInt() and 0xff >= MOTOR_BASE
+
         /** What's new after the PC said this over Bluetooth, or null if it's about something else. */
         fun decode(byte: Byte, before: Feedback): Feedback? {
             val said = byte.toInt() and 0xff

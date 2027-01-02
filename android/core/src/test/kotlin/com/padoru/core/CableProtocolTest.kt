@@ -47,6 +47,13 @@ class CableProtocolTest {
         assertNull(CableProtocol.mode("506164010c0400ff".hexToBytes(), 8))
     }
 
+    @Test fun `reads and answers the question of the latency test`() {
+        assertEquals(42.toByte(), CableProtocol.question("506164010d2a".hexToBytes(), 6))
+        assertNull(CableProtocol.question("506164010802".hexToBytes(), 6))
+        assertNull(CableProtocol.next("506164010d02".hexToBytes(), 6))
+        assertEquals("506164010e2a3412", CableProtocol.answer(42, byteArrayOf(0x34, 0x12)).toHex())
+    }
+
     @Test fun `only talks to Padoru`() {
         assertEquals(true, CableProtocol.isPc("Padoru", "Padoru PC"))
         assertEquals(false, CableProtocol.isPc("Android", "Android Auto"))

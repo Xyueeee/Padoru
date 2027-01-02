@@ -31,6 +31,19 @@ namespace Padoru
             check("only once", "", said);
             log.Heard("usb:1", null, true, false);
             check("one that isn't wanted", " Wired (WinUSB): input arrives, but another connection is chosen.|", said);
+            said = "";
+            for (int i = 0; i < 5; i++) // A phone that's a controller by itself only says something now and then.
+            {
+                log.Heard("usb:1", null, false, false);
+                log.Heard("usb:1", null, true, false);
+            }
+            check("said once, however often it comes and goes", "", said);
+            log.Heard("usb:1", null, true, true);
+            check("until it's wanted", " Wired (WinUSB): used again.|", said);
+            said = "";
+            log.Heard("usb:1", null, false, false);
+            log.Heard("usb:1", null, true, false);
+            check("then it's news again", " Wired (WinUSB): ended after 0 s. 2 reports, longest gap 0 ms.| Wired (WinUSB): input arrives, but another connection is chosen.|", said);
         }
     }
 }

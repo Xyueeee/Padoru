@@ -70,7 +70,7 @@
       <Button x:Name="OpenMenu" Content="&#xE700;" Style="{DynamicResource IconButton}" ToolTip="Menu" AutomationProperties.Name="Menu"/>
       <Button x:Name="Back" Content="&#xE76B;" Style="{DynamicResource IconButton}" ToolTip="Back" AutomationProperties.Name="Back"/>
       <Button x:Name="AddPhone" DockPanel.Dock="Right" Content="Add a phone" Style="{DynamicResource MainButton}" Margin="16,0,0,0" VerticalAlignment="Center"/>
-      <TextBlock x:Name="PageTitle" Style="{DynamicResource Page}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+      <p:Marquee x:Name="PageTitle" TextElement.FontSize="22" TextElement.FontWeight="SemiBold" Margin="8,0,0,4" VerticalAlignment="Center"/>
     </DockPanel>
     <!-- About the network that this PC is on, on every page. -->
     <Border x:Name="Network" Background="{DynamicResource Fill}" CornerRadius="{DynamicResource Round}" Padding="16,12" Margin="24,0,24,12" MaxWidth="1000" Visibility="Collapsed"><DockPanel>
@@ -87,6 +87,7 @@
     <ScrollViewer x:Name="DevicesPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel Margin="24,8,24,12" MaxWidth="1000">
       <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
       <TextBlock x:Name="StatusMore" Style="{DynamicResource Note}" AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock x:Name="LacksAdmin" Style="{DynamicResource Note}" Margin="0,8,0,0"/>
       <WrapPanel x:Name="Driver" Margin="0,16,0,0" Visibility="Collapsed">
         <Button x:Name="InstallDriver" Content="Install driver" Style="{DynamicResource MainButton}"/><Button x:Name="Licence" Content="Licence" Style="{DynamicResource PlainButton}"/>
       </WrapPanel>
@@ -101,7 +102,7 @@
           <Button x:Name="MoveUp" Content="&#xE70E;" Style="{DynamicResource IconButton}" ToolTip="Move up (Alt+Up)" AutomationProperties.Name="Move up"/>
           <Button x:Name="MoveDown" Content="&#xE70D;" Style="{DynamicResource IconButton}" ToolTip="Move down (Alt+Down)" AutomationProperties.Name="Move down"/>
         </StackPanel>
-        <TextBlock Style="{DynamicResource Note}" Margin="12,0,0,0" Text="Drag a phone onto another one to swap their player indicators, P1 to P4. Windows allows 4 controllers, external ones included."/>
+        <TextBlock Style="{DynamicResource Note}" Margin="12,0,0,0" Text="Drag a phone to change its player. Most games only see 4 controllers."/>
       </StackPanel></ScrollViewer>
       <Border Grid.Column="1" Background="{DynamicResource Raised}"><ScrollViewer x:Name="ControllerScroll" VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel x:Name="ControllerPart" Margin="24,16,24,20" MaxWidth="1000">
         <p:Marquee x:Name="PlaceName" TextElement.FontSize="16" TextElement.FontWeight="SemiBold" Margin="0,0,0,4"/>
@@ -109,6 +110,20 @@
         <StackPanel x:Name="Live">
           <p:Live x:Name="Pad" AutomationProperties.Name="Controller" Focusable="False" IsTabStop="False" Margin="0,12,0,16"/>
           <p:Live x:Name="Keys" AutomationProperties.Name="Values" Focusable="False" IsTabStop="False"/>
+          <TextBlock Style="{DynamicResource Heading}" Margin="0,20,0,4" Text="Rumble"/>
+          <WrapPanel x:Name="Rumble">
+            <WrapPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Margin" Value="0,0,8,8"/><Setter Property="MinWidth" Value="88"/></Style>
+              <Style TargetType="Path"><Setter Property="Width" Value="18"/><Setter Property="Height" Value="18"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="StrokeThickness" Value="1.5"/><Setter Property="StrokeStartLineCap" Value="Round"/><Setter Property="StrokeEndLineCap" Value="Round"/><Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/></Style>
+            </WrapPanel.Resources>
+            <Button ToolTip="Only the large motor" AutomationProperties.Name="Heavy"><StackPanel Orientation="Horizontal"><Path Data="M 1,9 C 3.5,9 3,2 6,2 S 9,16 12,16 S 14.5,9 17,9"/><TextBlock Text="Heavy"/></StackPanel></Button>
+            <Button ToolTip="Only the small motor" AutomationProperties.Name="Light"><StackPanel Orientation="Horizontal"><Path Data="M 1,9 C 2,9 2,6.5 3.3,6.5 S 4.6,11.5 5.9,11.5 S 7.2,6.5 8.5,6.5 S 9.8,11.5 11.1,11.5 S 12.4,6.5 13.7,6.5 S 15.5,9 17,9"/><TextBlock Text="Light"/></StackPanel></Button>
+            <Button ToolTip="Both motors" AutomationProperties.Name="Both"><StackPanel Orientation="Horizontal"><Path Data="M 1,6 C 3.5,6 3,1.5 6,1.5 S 9,10.5 12,10.5 S 14.5,6 17,6 M 1,14.5 C 2,14.5 2,12.8 3.3,12.8 S 4.6,16.2 5.9,16.2 S 7.2,12.8 8.5,12.8 S 9.8,16.2 11.1,16.2 S 12.4,12.8 13.7,12.8 S 15.5,14.5 17,14.5"/><TextBlock Text="Both"/></StackPanel></Button>
+            <Button ToolTip="Both motors, on and off" AutomationProperties.Name="Pulses"><StackPanel Orientation="Horizontal"><Path Data="M 2.5,5 V 13 M 6.8,5 V 13 M 11.2,5 V 13 M 15.5,5 V 13"/><TextBlock Text="Pulses"/></StackPanel></Button>
+          </WrapPanel>
+          <TextBlock x:Name="RumbleNote" Style="{DynamicResource Note}"/>
+          <TextBlock Style="{DynamicResource Heading}" Margin="0,20,0,4" x:Name="TestTitle"/>
+          <Button x:Name="StartTest" HorizontalAlignment="Left" MinWidth="120" Margin="0,0,0,8"/>
+          <TextBlock x:Name="TestAbout" Style="{DynamicResource Note}"/>
           <ContentControl x:Name="PlaceConnection" Focusable="False" Margin="0,20,0,0"/>
           <!-- Until the phone uses what was chosen. -->
           <Border x:Name="Switching" Background="{DynamicResource Fill}" CornerRadius="{DynamicResource Round}" Padding="16,12" Margin="0,16,0,0" Visibility="Collapsed"><DockPanel>
@@ -119,6 +134,7 @@
             </StackPanel>
           </DockPanel></Border>
         </StackPanel>
+        <ContentControl x:Name="Timing" Focusable="False" Visibility="Collapsed"/>
       </StackPanel></ScrollViewer></Border>
     </Grid>
 
@@ -156,12 +172,12 @@
       </DockPanel></Border>
       <CheckBox x:Name="ShowsLog" Style="{DynamicResource SettingSwitch}" AutomationProperties.Name="Show the log"><StackPanel>
         <TextBlock Text="Show the log"/>
-        <TextBlock Style="{DynamicResource Note}" Text="Adds a page to the menu with everything that happened since Padoru started. Useful to find a problem."/>
+        <TextBlock Style="{DynamicResource Note}" Text="Adds a page with what happened since Padoru started, to find problems."/>
       </StackPanel></CheckBox>
     </StackPanel></ScrollViewer>
 
     <ScrollViewer x:Name="NetworksPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed"><StackPanel Margin="12,0,12,12" MaxWidth="1024">
-      <TextBlock Style="{DynamicResource Note}" Margin="12,8,12,12" Text="Phones can find this PC over Wi-Fi only on the networks that are on. Leave public and shared ones off. Bluetooth and the cable always work."/>
+      <TextBlock Style="{DynamicResource Note}" Margin="12,8,12,12" Text="Over Wi-Fi, phones can only find this PC on networks that are on. Leave public and shared ones off. Bluetooth and the cable always work."/>
       <StackPanel x:Name="NetworkList"/>
       <TextBlock x:Name="NoNetworks" Text="No networks yet. This PC's network shows up here once it's connected." Margin="12,12,12,0" TextWrapping="Wrap" Visibility="Collapsed"/>
     </StackPanel></ScrollViewer>

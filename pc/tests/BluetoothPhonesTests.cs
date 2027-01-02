@@ -17,6 +17,7 @@ namespace Padoru
             public bool IsNew, SaysMode = true, IsGone, IsBroken;
             public string Id; // Null for v1.2, which can't say it.
             public int LostAnswers;
+            public bool Taps; // Presses a button every second, and says when.
             public long ClaimedMs = -9999, Claims = -9999;
             public readonly List<byte> Told = new List<byte>();
             public Action<Phone> EachTime = delegate { };
@@ -26,13 +27,23 @@ namespace Padoru
 
             public bool IsPrivate { get; set; }
             public byte? Message { get; set; }
+            public byte? Rumble { get; set; }
+            public Action Meanwhile { private get; set; }
+            public Action<byte> Said { private get; set; }
+            public readonly List<string> Rumbles = new List<string>(); // When, and how strong.
             public bool MayClaim { get; set; }
             public byte Claim { get; set; }
-            public Phone() { IsPrivate = true; }
+            public Phone() { IsPrivate = true; Meanwhile = delegate { }; Said = delegate { }; }
 
             public byte[] Read(int timeoutMs)
             {
-                Now += 100;
+                for (int i = 0; i < 4; i++) // It says something every 100 ms, and hears rumble sooner.
+                {
+                    Now += 25;
+                    if (i == 3) break;
+                    Meanwhile();
+                    HearRumble();
+                }
                 EachTime(this);
                 if (IsBroken) throw new IOException("gone");
                 bool isAnswer = false, isAsked = false;
@@ -42,6 +53,7 @@ namespace Padoru
                     if (Message == null) Claims = Now;
                     Message = null;
                     Told.Add(said);
+                    Said(said);
                     if (said == ModeSync.BluetoothWho && Id != null) isAsked = LostAnswers-- <= 0;
                     else if (said >= 0x10 && said < 0x17 && SaysMode)
                     {
@@ -53,8 +65,9 @@ namespace Padoru
                     else ClaimedMs = said == 1 || Id != null && said >= 0x40 && said < 0x44 ? Now : -9999;
                     isAnswer = SaysMode && Mode == ConnectionMode.Plain;
                 }
+                HearRumble();
                 if (IsGone) return null;
-                if (isAsked) return Identity(Id, Kind);
+                if (isAsked) return Identity(Id, Kind, Taps ? (int)(Now % 1000) * 4 << 5 | 2 : 0);
                 bool isClaimed = Now - ClaimedMs < 3000 && !(SaysMode && Mode == ConnectionMode.Plain);
                 if (!isClaimed) ToGames++;
                 if (!isClaimed && !isAnswer) return IsPrivate ? null : Report(0);
@@ -62,17 +75,23 @@ namespace Padoru
                 return Report(SaysMode ? ((int)Mode + 1) << 3 | (IsNew ? 0x40 : 0) | (Id == null ? 0 : 0x80) : 0);
             }
 
-            static byte[] Identity(string id, byte kind)
+            void HearRumble()
+            {
+                if (Rumble != null) Rumbles.Add(Now + ":" + (Rumble.Value - 0x80));
+                Rumble = null;
+            }
+
+            static byte[] Identity(string id, byte kind, int times)
             {
                 byte[] bytes = Hex.Parse(id);
                 byte sum = 0x5a;
                 foreach (byte b in bytes) sum ^= b;
-                return new byte[] { 1, 0, 0x80 }.Concat(bytes).Concat(new byte[] { sum, kind, 0 }).ToArray();
+                return new byte[] { 1, (byte)times, 0x80 }.Concat(bytes).Concat(new byte[] { sum, kind, (byte)(times >> 8) }).ToArray();
             }
 
             public void Tell(byte message) { Told.Add(message); }
 
-            static byte[] Report(int bits) { return new byte[] { 1, 1, (byte)bits, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }; }
+            byte[] Report(int bits) { return new byte[] { 1, (byte)(Taps && Now % 1000 >= 500 ? 0 : 1), (byte)bits, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }; }
         }
 
         sealed class Run1
@@ -84,10 +103,14 @@ namespace Padoru
             public Func<long, bool> IsRefused = delegate { return false; };
             public readonly HashSet<string> From = new HashSet<string>(); // Which phones the input counted for.
             public bool SawIdentity;
+            long now;
+            public readonly Latency Latency;
             public Func<long, int> Player = delegate { return 1; };
+            public Func<long, byte> Motor = delegate { return 0; };
 
             public Run1(ConnectionMode mode, bool isNew = false)
             {
+                Latency = new Latency(() => now);
                 Device device = Book.Add(Id, "Phone");
                 device.Modes.Pick(mode);
                 if (!isNew) device.Modes.Delivered();
@@ -100,13 +123,14 @@ namespace Padoru
                 long end = phone.Now + ms;
                 End = BluetoothPhones.Listen(phone, Id, "Phone", Book, (c, r) =>
                     {
+                        Latency.Heard(c, r);
                         Last = r == null ? "gone" : "input";
                         if (r == null) return;
                         Reports++;
                         From.Add(Book.DeviceOf(c));
                         SawIdentity |= ModeSync.IdentityOf(r) != null;
                     },
-                    () => IsRefused(phone.Now), () => phone.Now >= end, () => phone.Now, () => new Feedback(Player(phone.Now)));
+                    () => IsRefused(phone.Now), () => (now = phone.Now) >= end, () => phone.Now, () => new Feedback(Player(phone.Now), Motor(phone.Now), 0), Latency);
                 return this;
             }
         }
@@ -119,6 +143,11 @@ namespace Padoru
             check("a phone says who it is before its input counts", id, string.Join(",", run.From));
             check("so it's the same one as on the other connections", id, string.Join(",", run.Book.Devices.Select(d => d.Id)));
             check("and is asked once", 1, phone.Told.Count(t => t == ModeSync.BluetoothWho));
+            run.Latency.Start(Id);
+            phone.Taps = true;
+            run.For(phone, 25000);
+            check("the latency test asks it about each press", "True False", run.Latency.IsDone + " " + run.Latency.IsUnanswered);
+            check("three times, besides who it is each time it connects", 2 + 3 * Latency.Presses, phone.Told.Count(t => t == ModeSync.BluetoothWho));
             check("what it says isn't input", "False True", run.SawIdentity + " " + (run.Reports > 40));
 
             run = new Run1(ConnectionMode.Automatic);
@@ -130,8 +159,11 @@ namespace Padoru
             run.For(phone, 4000);
             check("what was chosen for it before v1.3 knew that still counts", "WiFi WiFi False", phone.Mode + " " + run.Book.Find(Id).Modes.Mode + " " + run.Book.Find(Id).Modes.IsNew);
 
-            phone = new Phone();
+            phone = new Phone { Taps = true };
             run = new Run1(ConnectionMode.Automatic).For(phone, 5000);
+            run.Latency.Start(Id);
+            run.For(phone, 6000);
+            check("an older app can't be timed", true, run.Latency.IsUnanswered);
             check("an older app is never asked, as it would stop talking", false, phone.Told.Contains(ModeSync.BluetoothWho));
             check("and stays an entry of its own", Id, string.Join(",", run.From));
             phone = new Phone { Id = id, LostAnswers = 2 };
@@ -190,6 +222,7 @@ namespace Padoru
 
         public static void Run(Action<string, object, object> check)
         {
+            Rumbles(check);
             var phone = new Phone();
             var run = new Run1(ConnectionMode.Automatic).For(phone, 5000);
             check("a phone's input arrives", true, run.Reports > 40);
@@ -255,6 +288,23 @@ namespace Padoru
 
             check("addresses", "True False False False", string.Join(" ",
                 new[] { "0a1b2c3d4e5f", "000000000000", "", "not an address" }.Select(PhonePad.IsAddress)));
+        }
+
+        static void Rumbles(Action<string, object, object> check)
+        {
+            const string id = "0a1b2c3d4e5f6071";
+            Func<long, byte> motor = now => now >= 2010 && now < 3000 ? (byte)255 : (byte)0;
+            var phone = new Phone { Id = id, Kind = 0x22 };
+            new Run1(ConnectionMode.Automatic) { Motor = motor }.For(phone, 6000);
+            check("rumble is said, repeated and ended once", "90 90 90 90 0", string.Join(" ", phone.Rumbles.Select(r => r.Split(':')[1])));
+            check("at once, and not only after the phone's next report", "2025", phone.Rumbles[0].Split(':')[0]);
+            check("and the phone stays claimed meanwhile", true, phone.ToGames <= 2);
+            phone = new Phone { Id = id, Kind = 2 };
+            new Run1(ConnectionMode.Automatic) { Motor = motor }.For(phone, 6000);
+            check("v1.3 never gets it, as it would take it for the PC app leaving", 0, phone.Rumbles.Count);
+            phone = new Phone { Id = id, Kind = 0x22, Mode = ConnectionMode.Plain };
+            new Run1(ConnectionMode.Plain) { Motor = motor }.For(phone, 6000);
+            check("nor a phone that's a plain controller", 0, phone.Rumbles.Count);
         }
     }
 }

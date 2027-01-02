@@ -19,8 +19,10 @@ import com.padoru.core.GamepadTransport
 import com.padoru.core.HidGamepad
 import com.padoru.core.Mode
 import com.padoru.core.ModeSync
+import com.padoru.core.PressTimes
 import com.padoru.core.Redial
 import com.padoru.core.ReportPacer
+import com.padoru.core.Vibration
 
 /**
  * Makes the phone a Bluetooth gamepad using Android's HID device profile.
@@ -72,12 +74,16 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
     private var hid: BluetoothHidDevice? = null
     private var host: BluetoothDevice? = null
     private var latest = GamepadState()
+    private val presses = PressTimes()
     private var pacer = newPacer()
 
     /** When Padoru.exe last asked for input on its private channel, or null. See [HidGamepad]. */
     private var claimedMs: Long? = null
     private var reportId = HidGamepad.REPORT_ID
     private var feedback = Feedback.NONE
+
+    /** When the PC last said how to vibrate. It repeats that, so later it no longer counts. */
+    private var rumbleMs = 0L
 
     /** False while waiting for a new PC, as calling the old one gets in the way of being found. */
     private var mayReconnect = true
@@ -95,12 +101,26 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
     val isOff: Boolean
         get() = adapter?.isEnabled == false
 
+    private class Known(val device: BluetoothDevice, val name: String?)
+
+    /** What [look] found last. Asking Android can take 20 ms, and touches would have to wait for that. */
+    @Volatile private var known: Known? = null
+
     /** The PC to call, or null if there's none, or Bluetooth is off. */
-    val lastPc: BluetoothDevice?
-        get() {
-            val address = prefs.getString(LAST_HOST, null) ?: return null
-            return adapter?.takeIf { it.isEnabled }?.bondedDevices.orEmpty().firstOrNull { it.address == address }
-        }
+    val lastPc: BluetoothDevice? get() = knownPc?.device
+    val lastPcName: String? get() = knownPc?.name
+    private val knownPc get() = known?.takeIf { it.device.address == prefs.getString(LAST_HOST, null) } ?: look()
+
+    private fun look(): Known? {
+        val address = prefs.getString(LAST_HOST, null)
+        val device = if (address == null) null else adapter?.takeIf { it.isEnabled }?.bondedDevices.orEmpty().firstOrNull { it.address == address }
+        return device?.let { Known(it, it.name) }.also { known = it }
+    }
+
+    /** Call this when a pairing or Bluetooth itself may have changed. */
+    fun lookAgain() {
+        known = null
+    }
 
     /** Whether there's a PC that should answer without the user doing anything. */
     val isSetUp: Boolean
@@ -136,9 +156,10 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
         }
     }
 
-    override fun send(state: GamepadState) {
+    override fun send(state: GamepadState, touchedMs: Long) {
         worker.post {
             latest = state
+            presses.held(state, touchedMs)
             flush()
         }
     }
@@ -212,7 +233,7 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
     private val reconnect = Runnable { if (host == null && session?.isReady == true) callLastPc() }
 
     private fun callLastPc() {
-        if (mayReconnect) lastPc?.let(::call)
+        if (mayReconnect) look()?.let { call(it.device) }
     }
 
     private fun call(device: BluetoothDevice) {
@@ -224,7 +245,7 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
 
     private fun notConnected() {
         val waitMs = redial.failed() ?: return
-        val pc = lastPc
+        val pc = look()?.device
         report(if (mayReconnect && pc != null) Status.Unreachable(pc.name) else Status.Ready)
         worker.removeCallbacks(reconnect)
         if (mayReconnect) worker.postDelayed(reconnect, waitMs)
@@ -252,7 +273,10 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
         }
         var wait = pacer.delayFor(latest, now)
         if (wait == 0L) {
-            if (hid.sendReport(host, reportId, encode(reportId, latest))) pacer.sent(latest, now)
+            if (hid.sendReport(host, reportId, encode(reportId, latest))) {
+                pacer.sent(latest, now)
+                presses.sent()
+            }
             // If the radio refused it, this is still 0: try again shortly, or a lost release leaves a button stuck.
             wait = pacer.delayFor(latest, now).coerceAtLeast(REPORT_INTERVAL_MS)
         }
@@ -506,11 +530,14 @@ class BluetoothGamepad(context: Context, private val modes: ModeSync, private va
                     return
                 }
                 ModeSync.BLUETOOTH_WHO -> { // If this gets lost, the PC asks again.
-                    hid?.sendReport(device, HidGamepad.PC_APP_REPORT_ID, HidGamepad.identity(phoneId, modes.kind))
+                    hid?.sendReport(device, HidGamepad.PC_APP_REPORT_ID, HidGamepad.identity(phoneId, modes.kind, presses.said()))
                     return
                 }
             }
-            Feedback.decode(data.last(), feedback)?.let { new -> // Doesn't say whether the PC app is there.
+            val now = SystemClock.uptimeMillis()
+            if (Feedback.isRumble(data.last())) rumbleMs = now
+            val before = if (now - rumbleMs < Vibration.SILENT_MS) feedback else feedback.copy(large = 0, small = 0)
+            Feedback.decode(data.last(), before)?.let { new -> // Doesn't say whether the PC app is there.
                 feedback = new
                 main.post { onFeedback?.invoke(new) }
                 return

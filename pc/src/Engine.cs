@@ -30,8 +30,8 @@ namespace Padoru
         const int RetryMs = 50, TendMs = 250, PlacesMs = 5000, MaxTries = 8, StopMs = 3000;
         const int NamesMs = 5000;
         const string NoId = "0000000000000000"; // Only Wi-Fi needs a real one.
-        public const string AllTaken = "All 4 places are taken, so another phone was refused. Windows allows 4 controllers, external ones included. Remove one first.";
-        const string GaveUp = "Another controller joined, so the last phone gave up its place. Windows allows 4 controllers, external ones included.";
+        public const string AllTaken = "Another phone was refused, as most games only see 4 controllers, external ones included. Remove one first.";
+        const string GaveUp = "Another controller joined, so the last phone lost its place. Most games only see 4 in total.";
 
         readonly Action<Action> post;
         readonly IAsk ask;
@@ -60,6 +60,9 @@ namespace Padoru
         long placesMs;
         long namedMs;
 
+        /// <summary>The test of one connection, for the window.</summary>
+        public readonly Latency Latency;
+
         public readonly DeviceBook Book = new DeviceBook(DeviceBook.DefaultPath, ModeSync.Load());
 
         /// <param name="post">Does something on the window's thread, later.</param>
@@ -67,6 +70,7 @@ namespace Padoru
         {
             this.post = post;
             this.ask = ask;
+            Latency = new Latency(() => clock.Elapsed.TotalMilliseconds);
             Log.NameOf = id =>
             {
                 Device device = Book.Devices.FirstOrDefault(d => d.Id == id);
@@ -163,10 +167,17 @@ namespace Padoru
         public bool Move(int from, int to)
         {
             Players current = players;
-            if (current == null || !current.Move(from, to)) return false;
-            Book.Arrange(Active().Select(p => Book.DeviceOf(p.Connection)));
-            Log.Write("Player " + from + " is player " + to + " now, chosen here.");
-            return true;
+            return current != null && current.Move(from, to);
+        }
+
+        /// <summary>The free place that a phone is about to move to, or 0.</summary>
+        public int Target
+        {
+            get
+            {
+                Players current = players;
+                return current == null ? 0 : current.Target;
+            }
         }
 
         public void Start() { StartWorker(Run); }
@@ -245,6 +256,11 @@ namespace Padoru
                 () => clock.ElapsedMilliseconds, KeepsOne, Book.RankOf))
             {
                 players = current;
+                current.Moved += (from, to) =>
+                {
+                    Book.Arrange(Active().Select(p => Book.DeviceOf(p.Connection)));
+                    Log.Write("Player " + from + " is player " + to + " now, chosen here.");
+                };
                 Thread keeper = null;
                 try
                 {
@@ -324,25 +340,31 @@ namespace Padoru
             var links = new LinkLog(() => clock.ElapsedMilliseconds, Log.Write);
             Action<string, byte[]> report = (phone, input) =>
             {
+                Latency.Heard(phone, input); // First, as it takes the time.
                 if (Book.IsRemoved(phone)) input = null;
                 string device = Book.DeviceOf(phone);
                 bool isTaken = input != null && handover.Takes(device, Book.ModeOf(phone), phone);
                 if (input == null) handover.LetGo(device, phone);
                 links.Heard(phone, device, input != null, isTaken);
                 current.Report(phone, input, isTaken);
+                Latency.Delivered(phone);
             };
             Func<string, bool> isRefused = phone => current.RefusalOf(phone) != Refusal.None;
             bool lacksAdmin = !Admin.IsAdmin; // Can't change while this runs.
-            Func<string, Feedback> feedback = phone => new Feedback(current.PlaceOf(phone), lacksAdmin: lacksAdmin);
+            Func<string, Feedback> feedback = phone =>
+            {
+                Motors motors = current.MotorsOf(phone);
+                return new Feedback(current.PlaceOf(phone), motors.Large, motors.Small, lacksAdmin);
+            };
             Book.IsReplaced = isRefused;
             Book.IsPlaying = id => current.Now().Any(p => p.Connection != null && Book.DeviceOf(p.Connection) == id);
             described = null;
             Describe();
             using (wifi = StartWifi(report, feedback))
             using (new BluetoothEntries(a => IsOnBluetooth(b => b.IsTalking(a)), WorksAlone, a => IsOnBluetooth(b => b.HasLeft(a))))
-            using (bluetooth = new BluetoothPhones(Book, report, isRefused, feedback))
-            using (var midi = new MidiPhones(pairings == null ? NoId : pairings.PcId, Book, report, IsMidiHeld, feedback))
-            using (usb = new UsbPhones(pairings == null ? NoId : pairings.PcId, Book, report, watcher.Tell, IsOffCable, handover, s => IsSettingUp || Book.Devices.Any(d => d.Serial == s && d.OpensApp), s => s != "" && Book.Devices.Any(d => d.Serial == s && HasOtherWay(d)), IsNew, Strangers, feedback))
+            using (bluetooth = new BluetoothPhones(Book, report, isRefused, feedback, Latency))
+            using (var midi = new MidiPhones(pairings == null ? NoId : pairings.PcId, Book, report, IsMidiHeld, feedback, Latency))
+            using (usb = new UsbPhones(pairings == null ? NoId : pairings.PcId, Book, report, watcher.Tell, IsOffCable, handover, s => IsSettingUp || Book.Devices.Any(d => d.Serial == s && d.OpensApp), s => s != "" && Book.Devices.Any(d => d.Serial == s && HasOtherWay(d)), IsNew, Strangers, feedback, Latency))
             {
                 usb.Hold(held);
                 while (!closing)
@@ -498,7 +520,7 @@ namespace Padoru
                 {
                     if (questions.Remove(id)) ask.StopAskingCode();
                 });
-                return new WifiLink(pairings.PcId, host, NetworkBook, report, Book.StateFor, feedback);
+                return new WifiLink(pairings.PcId, host, NetworkBook, report, Book.StateFor, feedback, Latency);
             }
             catch (Exception e)
             {

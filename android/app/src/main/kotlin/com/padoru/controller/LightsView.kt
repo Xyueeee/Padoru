@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.view.View
 import com.padoru.core.Light
 import com.padoru.core.Lights
+import com.padoru.core.LightsSize
 import com.padoru.core.Mode
 import com.padoru.core.Profile
 import kotlin.math.roundToInt
@@ -79,8 +80,8 @@ class LightsView(context: Context) : View(context) {
     /** As large as the controller's own controls, but not on tablets, where those are for whole hands. */
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val dp = resources.displayMetrics.density
-        unit = Profile.unit(MeasureSpec.getSize(widthMeasureSpec).toFloat(), MeasureSpec.getSize(heightMeasureSpec).toFloat()).coerceAtMost(MAX_UNIT_DP * dp)
-        setMeasuredDimension((WIDTH * unit).roundToInt(), (HEIGHT * unit).coerceAtLeast(48 * dp).roundToInt())
+        unit = unitOn(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec), dp)
+        setMeasuredDimension((WIDTH * unit).roundToInt(), (HEIGHT * unit).roundToInt())
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -136,14 +137,23 @@ class LightsView(context: Context) : View(context) {
         canvas.drawText(what, x, y - bounds.exactCenterY(), text)
     }
 
-    private companion object {
+    companion object {
+        /** What they take up on a screen of this size, with the words below. Nothing else may be there. */
+        fun sizeOn(width: Int, height: Int, dp: Float): LightsSize {
+            val unit = unitOn(width, height, dp)
+            return LightsSize(WIDTH * unit / 2, (HEIGHT * unit + StatusView.wordsDp * dp) / 2, TOP * unit)
+        }
+
+        private fun unitOn(width: Int, height: Int, dp: Float) = Profile.unit(width.toFloat(), height.toFloat()).coerceAtMost(MAX_UNIT_DP * dp)
+
         // In the controller's layout units.
-        const val WIDTH = 56f
-        const val HEIGHT = 18f
-        const val Y = 12f // As LB and RB.
-        const val SIZE = 6.5f
-        const val GAP = 11f
-        const val MAX_UNIT_DP = 4.5f
-        const val BLINK_MS = 500L
+        private const val WIDTH = 56f
+        private const val HEIGHT = 10f // Only what the icons and their signs need, as no button can be there.
+        private const val Y = HEIGHT / 2
+        private const val TOP = 12f - Y // At first, they're as far down as LB and RB.
+        private const val SIZE = 6.5f
+        private const val GAP = 11f
+        private const val MAX_UNIT_DP = 4.5f
+        private const val BLINK_MS = 500L
     }
 }

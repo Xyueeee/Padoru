@@ -14,6 +14,8 @@ package com.padoru.core
  *
  * The PC also says which player this phone is. See [Feedback]. Versions before 1.4 ignore that.
  *
+ * For its latency test, the PC asks a question, and the phone answers at once with the same number and [PressTimes].
+ *
  * Before the PC lets go of the cable for good, it says what the user wants to use it for next. Only the user can choose that
  * on the phone, but the app can open the right place.
  *
@@ -35,6 +37,8 @@ object CableProtocol {
     val PING = header(11)
 
     private val FEEDBACK = header(12)
+    private val QUESTION = header(13)
+    private val ANSWER = header(14)
 
     /** Android holds up to 4 messages that the PC hasn't read, so once this many are sent, it's reading. */
     const val PINGS = 5
@@ -54,6 +58,12 @@ object CableProtocol {
 
     /** What the PC says about this phone's virtual controller, or null if this doesn't say that. */
     fun feedback(buffer: ByteArray, length: Int): Feedback? = body(FEEDBACK, Feedback.SIZE, buffer, length)?.let(Feedback::decode)
+
+    /** The number of the PC's question, or null if this doesn't say that. */
+    fun question(buffer: ByteArray, length: Int): Byte? = body(QUESTION, 1, buffer, length)?.single()
+
+    /** @param times See [PressTimes.said]. */
+    fun answer(number: Byte, times: ByteArray): ByteArray = ANSWER + number + times
 
     private fun header(type: Int) = byteArrayOf('P'.code.toByte(), 'a'.code.toByte(), 'd'.code.toByte(), 1, type.toByte())
 

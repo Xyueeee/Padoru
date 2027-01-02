@@ -31,12 +31,15 @@ namespace Padoru
         /// <summary>Said before letting go of a phone. The phone app's CableProtocol.kt explains why.</summary>
         public static readonly byte[] Leaving = { (byte)'P', (byte)'a', (byte)'d', 1, 10 };
 
+        static readonly byte[] Question = { (byte)'P', (byte)'a', (byte)'d', 1, 13 }, Answer = { (byte)'P', (byte)'a', (byte)'d', 1, 14 };
+
         static readonly Func<string, bool> Nobody = delegate { return false; };
 
         readonly DeviceBook book;
         readonly Action<string, byte[]> onReport;
         readonly Action<IEnumerable<string>> onListening;
         readonly Func<string, Feedback> feedbackFor;
+        readonly Latency latency;
         readonly Handover handover;
         readonly Dictionary<string, Stopwatch> midiWaits = new Dictionary<string, Stopwatch>(); // By serial number. Only used by the finder.
         readonly Func<string, bool> isElsewhere, hasOtherWay, opensApp, isNew;
@@ -102,8 +105,10 @@ namespace Padoru
         /// <param name="isNew">Whether a phone was just added for WinUSB, by its serial number.</param>
         /// <param name="strangers">Phones that are connected in another way and may use the cable, but it isn't known which one. See <see cref="CableUse.Meet"/>.</param>
         /// <param name="feedbackFor">What to tell the phone on this connection about its virtual controller.</param>
-        public UsbPhones(string pcId, DeviceBook book, Action<string, byte[]> onReport, Action<IEnumerable<string>> onListening, Func<string, bool> isElsewhere, Handover handover, Func<string, bool> opensApp, Func<string, bool> hasOtherWay, Func<string, bool> isNew, Func<ICollection<string>> strangers, Func<string, Feedback> feedbackFor)
+        /// <param name="latency">Asks the phone that it tests.</param>
+        public UsbPhones(string pcId, DeviceBook book, Action<string, byte[]> onReport, Action<IEnumerable<string>> onListening, Func<string, bool> isElsewhere, Handover handover, Func<string, bool> opensApp, Func<string, bool> hasOtherWay, Func<string, bool> isNew, Func<ICollection<string>> strangers, Func<string, Feedback> feedbackFor, Latency latency)
         {
+            this.latency = latency;
             this.feedbackFor = feedbackFor;
             Stopwatch clock = Stopwatch.StartNew();
             use = new CableUse(() => clock.ElapsedMilliseconds);
@@ -131,6 +136,15 @@ namespace Padoru
         {
             Leave();
             finder.Join();
+        }
+
+        /// <summary>The question of the latency test, for a phone on the cable. It answers at once.</summary>
+        public static byte[] QuestionOf(byte number) { return Question.Concat(new[] { number }).ToArray(); }
+
+        /// <summary>The answer to it: the question's number, and the 2 bytes for <see cref="Latency.Answered"/>. Null if it's something else.</summary>
+        public static byte[] AnswerIn(byte[] message)
+        {
+            return message.Length == Answer.Length + 3 && message.Take(Answer.Length).SequenceEqual(Answer) ? message.Skip(Answer.Length).ToArray() : null;
         }
 
         /// <summary>Whether this is the id or path of a phone that's already in accessory mode.</summary>
@@ -392,10 +406,23 @@ namespace Padoru
             string id = Wired.UsbPrefix + path;
             Stopwatch sinceBeacon = null, sinceReport = Stopwatch.StartNew();
             bool isSilent = true, isReached = false, isHeard = false;
-            var told = new Feedback();
+            var teller = new Teller();
+            Stopwatch clock = Stopwatch.StartNew();
+            Action<bool> tell = isDue =>
+            {
+                lock (teller)
+                {
+                    if (isReached && latency.IsDue(id)) phone.Write(QuestionOf(latency.Asked(id)));
+                    Feedback feedback = feedbackFor(id);
+                    if (!isReached || !isDue && !teller.IsDue(feedback, clock.ElapsedMilliseconds)) return;
+                    phone.Write(feedback.CableMessage);
+                    teller.Told(feedback, clock.ElapsedMilliseconds);
+                }
+            };
             book.Recognise(id, serial);
             try
             {
+                using (new Repeater(() => tell(false), Teller.LookMs)) // Reading waits for the phone, which says little while nobody touches it.
                 while (!IsStopping(serial) && !IsOver(serial, !isSilent))
                 {
                     bool isDue = sinceBeacon == null || sinceBeacon.ElapsedMilliseconds >= BeaconMs;
@@ -417,13 +444,10 @@ namespace Padoru
                         else if (isHeard) return;
                         sinceBeacon = Stopwatch.StartNew();
                     }
-                    Feedback feedback = feedbackFor(id);
-                    if (isReached && (isDue || !feedback.Equals(told)))
-                    {
-                        phone.Write(feedback.CableMessage);
-                        told = feedback;
-                    }
+                    if (isDue) tell(true);
                     byte[] report = phone.Read();
+                    byte[] answer = report == null ? null : AnswerIn(report);
+                    if (answer != null) latency.Answered(id, answer[0], answer[1], answer[2]);
                     if (report != null) book.HearCable(id, report, serial, !isReached);
                     bool isReport = report != null && report.Length == ReportSize;
                     if (report != null && !isReached) isHeard = true;

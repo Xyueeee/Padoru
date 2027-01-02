@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProfileTest {
-    private fun with(place: Place, hidden: Boolean = false) = Profile("x", "X", Preset.STANDARD, listOf(Item(Action.Press(Button.A), place, hidden)))
+    private fun with(place: Place) = Profile("x", "X", Preset.STANDARD, listOf(Item(Action.Press(Button.A), place)))
 
     /** How v1.3 placed them, which must never change. */
     private fun v13(left: Float, top: Float, width: Float, height: Float): List<Control> {
@@ -54,11 +54,6 @@ class ProfileTest {
         fun x(anchor: Anchor, width: Float) = with(Place(anchor, 20f, 50f, 5f)).layout(0f, 0f, width, 1000f).controls.single().cx
         assertEquals(listOf(200f, 1200f, 1800f), Anchor.entries.map { x(it, 2000f) })
         assertEquals(listOf(200f, 1700f, 2800f), Anchor.entries.map { x(it, 3000f) })
-    }
-
-    @Test fun `hidden ones can't be seen or touched`() {
-        assertEquals(1, with(Place(Anchor.LEFT, 20f, 50f, 5f)).layout(0f, 0f, 2000f, 1000f).controls.size)
-        assertEquals(0, with(Place(Anchor.LEFT, 20f, 50f, 5f), hidden = true).layout(0f, 0f, 2000f, 1000f).controls.size)
     }
 
     @Test fun `everything stays on a screen that's narrower or squarer than the one it was made for`() {
