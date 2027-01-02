@@ -60,6 +60,9 @@ namespace Padoru
         long placesMs;
         long namedMs;
 
+        /// <summary>The layouts that phones keep here.</summary>
+        public readonly Backups Backups = new Backups(Backups.DefaultFolder);
+
         /// <summary>The test of one connection, for the window.</summary>
         public readonly Latency Latency;
 
@@ -364,7 +367,7 @@ namespace Padoru
             using (new BluetoothEntries(a => IsOnBluetooth(b => b.IsTalking(a)), WorksAlone, a => IsOnBluetooth(b => b.HasLeft(a))))
             using (bluetooth = new BluetoothPhones(Book, report, isRefused, feedback, Latency))
             using (var midi = new MidiPhones(pairings == null ? NoId : pairings.PcId, Book, report, IsMidiHeld, feedback, Latency))
-            using (usb = new UsbPhones(pairings == null ? NoId : pairings.PcId, Book, report, watcher.Tell, IsOffCable, handover, s => IsSettingUp || Book.Devices.Any(d => d.Serial == s && d.OpensApp), s => s != "" && Book.Devices.Any(d => d.Serial == s && HasOtherWay(d)), IsNew, Strangers, feedback, Latency))
+            using (usb = new UsbPhones(pairings == null ? NoId : pairings.PcId, Book, report, watcher.Tell, IsOffCable, handover, s => IsSettingUp || Book.Devices.Any(d => d.Serial == s && d.OpensApp), s => s != "" && Book.Devices.Any(d => d.Serial == s && HasOtherWay(d)), IsNew, Strangers, feedback, Latency, Backups))
             {
                 usb.Hold(held);
                 while (!closing)
@@ -520,7 +523,7 @@ namespace Padoru
                 {
                     if (questions.Remove(id)) ask.StopAskingCode();
                 });
-                return new WifiLink(pairings.PcId, host, NetworkBook, report, Book.StateFor, feedback, Latency);
+                return new WifiLink(pairings.PcId, host, NetworkBook, report, Book.StateFor, feedback, Latency, Backups);
             }
             catch (Exception e)
             {

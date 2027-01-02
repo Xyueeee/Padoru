@@ -94,8 +94,10 @@ enum class Run { ONCE, WHILE_HELD, UNTIL_PRESSED_AGAIN }
  *
  * @property by One [Action.Extra], or a combination of [COMBINED] from [Action.PRESSED], whichever buttons of the layout press them.
  * @property macro The id of a [Macro]. Nothing happens if it's gone.
+ * @property isOn Otherwise, it's only kept for later.
+ * @property isTogether Whether a combination has to be pressed in the same moment. Otherwise, some of it can be held before the rest is pressed.
  */
-data class Start(val by: Set<Action>, val macro: String, val run: Run = Run.ONCE) {
+data class Start(val by: Set<Action>, val macro: String, val run: Run = Run.ONCE, val isOn: Boolean = true, val isTogether: Boolean = false) {
     val isCombination get() = by.size > 1
 
     companion object {

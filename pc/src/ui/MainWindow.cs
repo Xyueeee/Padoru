@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -13,6 +14,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -38,7 +40,7 @@ namespace Padoru
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(LookMs) };
         readonly FrameworkElement[] pages;
         readonly Button back;
-        const int SettingsPage = 2, HelpPage = 3, LogPage = 4, DevicePage = 5, AddPage = 6, NetworksPage = 7; // The first ones are in the order of the menu.
+        const int BackupsPage = 2, SettingsPage = 3, HelpPage = 4, LogPage = 5, DevicePage = 6, AddPage = 7, NetworksPage = 8; // The first ones are in the order of the menu.
 
         readonly ListBox tabs, devices, places, ways, deviceWaysList;
         readonly ObservableCollection<Row> deviceRows = new ObservableCollection<Row>(), placeRows = new ObservableCollection<Row>();
@@ -107,7 +109,7 @@ namespace Padoru
             back = Find<Button>("Back");
             logText = Find<TextBox>("LogText");
             logFilter = Find<ComboBox>("LogFilter");
-            pages = new[] { "DevicesPage", "ControllersPage", "SettingsPage", "HelpPage", "LogPage", "DevicePage", "AddPage", "NetworksPage" }.Select(Find<FrameworkElement>).ToArray();
+            pages = new[] { "DevicesPage", "ControllersPage", "BackupsPage", "SettingsPage", "HelpPage", "LogPage", "DevicePage", "AddPage", "NetworksPage" }.Select(Find<FrameworkElement>).ToArray();
             devices.ItemsSource = deviceRows;
             places.ItemsSource = placeRows;
             for (int i = 1; i <= Players.Max; i++) placeRows.Add(new Row { Id = i.ToString(), Badge = "P" + i });
@@ -548,7 +550,7 @@ namespace Padoru
             back.Show(isBelow);
             AutomationProperties.SetName(back, isTiming ? "Back to controllers" : isManaging ? "Back to settings" : guide == null ? "Back to devices" : leaveGuide == null ? "Back to the ways to connect" : "Back");
             Find<Button>("AddPhone").Show(page == 0);
-            Find<Marquee>("PageTitle").Text = guide != null ? guide.Name : isTiming ? TestOf(Selected()) : new[] { "Devices", "Controllers", "Settings", "Help", "Log", "", "Add a phone", "Networks" }[page];
+            Find<Marquee>("PageTitle").Text = guide != null ? guide.Name : isTiming ? TestOf(Selected()) : new[] { "Devices", "Controllers", "Backups", "Settings", "Help", "Log", "", "Add a phone", "Networks" }[page];
             Find<Grid>("PickWay").Show(guide == null);
             Find<StackPanel>("GuidePart").Show(guide != null);
             picture.Show(guide == null ? null : guide.Steps[step].Picture);
@@ -644,6 +646,7 @@ namespace Padoru
             LookAtSetup();
             ShowNetwork();
             if (pages[NetworksPage].IsVisible) ShowNetworks();
+            if (pages[BackupsPage].IsVisible) ShowBackups();
             if (pages[0].IsVisible) ShowDevices();
             if (pages[1].IsVisible) ShowPlaces();
             else rumble.Stop();
@@ -741,6 +744,84 @@ namespace Padoru
             var line = new Border { Child = row, BorderThickness = new Thickness(0, 0, 0, 1) };
             line.SetResourceReference(Border.BorderBrushProperty, "Line");
             return line;
+        }
+
+        Backup[] shownBackups;
+        bool areShownLight;
+
+        /// <summary>A row for each layout that a phone keeps here, the newest first.</summary>
+        void ShowBackups()
+        {
+            Backup[] all = engine.Backups.All;
+            if (all == shownBackups && areShownLight == Ui.IsLightNow) return;
+            shownBackups = all;
+            areShownLight = Ui.IsLightNow;
+            var list = Find<StackPanel>("BackupList");
+            bool hadFocus = list.IsKeyboardFocusWithin;
+            list.Children.Clear();
+            foreach (Backup backup in all) list.Children.Add(BackupRow(backup));
+            Find<TextBlock>("NoBackups").Show(all.Length == 0);
+            if (hadFocus) Find<Button>("OpenMenu").Focus(); // What had it is gone.
+        }
+
+        FrameworkElement BackupRow(Backup backup)
+        {
+            var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            texts.Children.Add(new TextBlock { Text = backup.Name, TextWrapping = TextWrapping.Wrap });
+            string size = backup.Size < 1000000 ? Math.Max(1, backup.Size / 1000) + " KB" : (backup.Size / 1e6).ToString("0.0", CultureInfo.InvariantCulture) + " MB";
+            var note = new TextBlock { Text = Backups.TimeOf(backup).ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture) + ", " + size };
+            note.SetResourceReference(FrameworkElement.StyleProperty, "Note");
+            texts.Children.Add(note);
+            var delete = new Button { Content = "\uE74D", ToolTip = "Delete", Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            delete.SetResourceReference(FrameworkElement.StyleProperty, "IconButton");
+            AutomationProperties.SetName(delete, "Delete " + backup.Name);
+            delete.Click += delegate
+            {
+                if (!ask.Confirm("Delete the backup of \"" + backup.Name + "\"?\n\nThe layout stays on the phone. This can't be undone.", "Delete")) return;
+                if (!engine.Backups.Delete(backup.Id)) ask.Tell("The backup couldn't be deleted. Another program may be using it. Try again in a moment.");
+                Refresh();
+            };
+            DockPanel.SetDock(delete, Dock.Right);
+            var row = new DockPanel { Margin = new Thickness(12, 8, 4, 8) };
+            row.Children.Add(delete);
+            FrameworkElement look = PictureOf(backup);
+            DockPanel.SetDock(look, Dock.Left);
+            row.Children.Add(look);
+            row.Children.Add(texts);
+            var line = new Border { Child = row, BorderThickness = new Thickness(0, 0, 0, 1) };
+            line.SetResourceReference(Border.BorderBrushProperty, "Line");
+            return line;
+        }
+
+        /// <summary>The same small drawing as in the phone's list of layouts. Empty for a backup from before it had one.</summary>
+        FrameworkElement PictureOf(Backup backup)
+        {
+            const double Width = 110, Height = 50; // As on the phone.
+            var place = new Border { Width = Width, Height = Height, Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
+            byte[] file = engine.Backups.PreviewOf(backup.Id, Ui.IsLightNow);
+            if (file != null)
+                try
+                {
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.StreamSource = new MemoryStream(file);
+                    image.DecodePixelWidth = 352; // It comes from a phone, so it could be anything.
+                    image.EndInit();
+                    var picture = new Image { Source = image, Stretch = Stretch.Uniform };
+                    RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality); // Or thin lines break up.
+                    place.Child = picture;
+                    return place;
+                }
+                catch (Exception e) // Whatever Windows makes of a file that isn't a picture.
+                {
+                    Log.Write("Couldn't show a backup's picture: " + e.Message);
+                }
+            place.BorderThickness = new Thickness(1);
+            place.SetResourceReference(Border.BorderBrushProperty, "Line");
+            place.SetResourceReference(Border.CornerRadiusProperty, "Round");
+            place.ToolTip = "Back it up again to see it here";
+            return place;
         }
 
         /// <summary>Asks Windows now and then which phones aren't set up for WinUSB. That can take long, so not here.</summary>

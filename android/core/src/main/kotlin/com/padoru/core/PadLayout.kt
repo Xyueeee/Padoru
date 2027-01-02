@@ -59,6 +59,8 @@ data class Control(
     val turbo: Int? = null,
     val feelsTurbo: Boolean = false,
     val alwaysTurbo: Boolean = false,
+    val look: Look = Look.USUAL,
+    val corners: Corners = Corners.FULL,
 ) {
     val usedAs: Steering? get() = action.ownSteering?.let { steering ?: it }
 

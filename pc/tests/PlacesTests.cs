@@ -22,10 +22,10 @@ namespace Padoru
             Func<Player[], string> changes = now => string.Join("; ", visits.Changes(now, c => c.Split('/')[0], c => c.Split('/')[1]).Select(c => c.Key + ": " + c.Value));
             check("a phone that connected", "a: Connected as player 1: Wi-Fi.", changes(new[] { at("a/Wi-Fi", 1), at(null, 2) }));
             check("nothing new", "", changes(new[] { at("a/Wi-Fi", 1) }));
-            check("a phone that switched, and another one", "a: Changed to Wired.; b: Connected as player 2: Wi-Fi.", changes(new[] { at("a/Wired", 1), at("b/Wi-Fi", 2) }));
-            check("another place isn't another connection", "", changes(new[] { at("b/Wi-Fi", 1), at("a/Wired", 2) }));
+            check("a phone that switched, and another one", "a: Changed to Cable.; b: Connected as player 2: Wi-Fi.", changes(new[] { at("a/Cable", 1), at("b/Wi-Fi", 2) }));
+            check("another place isn't another connection", "", changes(new[] { at("b/Wi-Fi", 1), at("a/Cable", 2) }));
             check("phones that left", "a: Disconnected.; b: Disconnected.", changes(new Player[0]));
-            check("a phone that came back", "a: Connected as player 1: Wired.", changes(new[] { at("a/Wired", 1) }));
+            check("a phone that came back", "a: Connected as player 1: Cable.", changes(new[] { at("a/Cable", 1) }));
             visits = new Visits();
             string who = "x";
             Func<string> change = () => string.Join("; ", visits.Changes(new[] { at("c", 1) }, c => who, c => "MIDI").Select(c => c.Key + ": " + c.Value));
@@ -63,11 +63,13 @@ namespace Padoru
             check("every button can be shown", 15, XboxReport.Names.Distinct().Count());
 
             check("nothing to do while it works", null, Advice.For(ConnectionMode.Automatic, "Wi-Fi", false, false, false));
+            check("the cable is suggested only to a phone that isn't on it", "True True", (Advice.For(ConnectionMode.Automatic, Wired.ConnectionOf(Wired.UsbPrefix + "1"), false, false, true) == null)
+                + " " + (Advice.For(ConnectionMode.Automatic, "Wi-Fi", false, false, true) != null));
             check("a stuck cable is said also while it plays over Wi-Fi", true, Advice.For(ConnectionMode.Automatic, "Wi-Fi", true, false, false).Contains("Unplug the cable"));
             check("a new choice that it doesn't know yet", true, Advice.For(ConnectionMode.WiFi, null, false, true, false).Contains("once it connects"));
             check("what to do to connect", true, Advice.For(ConnectionMode.Midi, null, false, false, false).Contains("choose MIDI"));
             check("a cable that needs setting up", true, Advice.For(ConnectionMode.WinUsb, null, false, false, true).Contains("Set up"));
-            check("the list already says who plays how", "2 phones connected.", Advice.WithoutPlayers("2 phones connected.\nP1: Wi-Fi, P2: Wired (MIDI)"));
+            check("the list already says who plays how", "2 phones connected.", Advice.WithoutPlayers("2 phones connected.\nP1: Wi-Fi, P2: Cable (MIDI)"));
             check("what else there is to say stays", "1 phone connected.\nRemove one.", Advice.WithoutPlayers("1 phone connected.\nP4: Wi-Fi\nRemove one."));
             check("other news stay as they are", "Couldn't install.\nPlease retry.", Advice.WithoutPlayers("Couldn't install.\nPlease retry."));
             string[] ways = { Wired.UsbPrefix, Wired.MidiPrefix, Wired.TetherPrefix, Wired.BluetoothPrefix, "0123456789abcdef", null };

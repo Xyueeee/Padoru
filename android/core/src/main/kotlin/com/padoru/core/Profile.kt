@@ -1,5 +1,7 @@
 package com.padoru.core
 
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 enum class Anchor { LEFT, CENTER, RIGHT }
@@ -8,13 +10,43 @@ enum class Anchor { LEFT, CENTER, RIGHT }
  * Where a control is, in layout units. [x] is from the anchor: from the left edge, from the right edge, or right of the
  * middle. [y] is from the top of the design, which is [Profile.HEIGHT] high and sits at the bottom of the screen.
  */
-data class Place(val anchor: Anchor, val x: Float, val y: Float, val halfWidth: Float, val halfHeight: Float = halfWidth, val round: Boolean = true)
+data class Place(val anchor: Anchor, val x: Float, val y: Float, val halfWidth: Float, val halfHeight: Float = halfWidth, val round: Boolean = true, val corners: Corners = Corners.FULL) {
+    val shape get() = Shape.of(round, corners, halfWidth, halfHeight)
+
+    /** A circle that was stretched. */
+    val isOval get() = round && abs(halfWidth - halfHeight) > 0.02f * max(halfWidth, halfHeight)
+}
 
 /** Where the middle of the lights is, as in [Place]. */
 data class Spot(val anchor: Anchor, val x: Float, val y: Float)
 
-/** How the lights look. */
-enum class LightsStyle { ICONS, USED, DOTS, UPRIGHT }
+/**
+ * How the lights look.
+ *
+ * @property width What they take up, in layout units. The words below are as wide, so a dot has more room than it needs.
+ */
+enum class LightsStyle(val width: Float, val height: Float) {
+    /** One for each kind of connection. */
+    ICONS(56f, 10f),
+
+    /** Only those that are in use, connecting or need the user. */
+    USED(44f, 10f),
+
+    /** As [ICONS], but only small dots. */
+    DOTS(38f, 7f),
+
+    /** Was planned for v1.5 and is in its files, but looks like [ICONS]. */
+    UPRIGHT(56f, 10f),
+
+    /** One for everything, see [Signal]. */
+    DOT(38f, 7f),
+
+    /** The same with a word. */
+    LABEL(46f, 9f);
+
+    /** At first, they're as far down as LB and RB. */
+    val top get() = 12f - height / 2
+}
 
 /** Half of what the lights take up in pixels, always with room for the words. [top] is how far below the upper edge they are at first. */
 data class LightsSize(val halfWidth: Float, val halfHeight: Float, val top: Float = 0f)
@@ -62,6 +94,7 @@ enum class Edge {
  *   layout says. Only for what [Action.canRepeat].
  * @property feelsTurbo Whether each of those presses is felt like [press], not only the finger.
  * @property alwaysTurbo Whether its own [turbo] also works while the turbo button is off. The layout's never does.
+ * @property look What's drawn differently from what the layout says.
  */
 data class Item(
     val action: Action,
@@ -74,6 +107,7 @@ data class Item(
     val turbo: Int? = action.usualTurbo,
     val feelsTurbo: Boolean = true,
     val alwaysTurbo: Boolean = true,
+    val look: Look = Look(),
 )
 
 /** One of the user's own keys. Games can't see it, only the macro that a [Start] has for it. */
@@ -113,6 +147,7 @@ enum class Preset { EMPTY, STANDARD, CONTROLLER, SIDE_BY_SIDE, SHOOTER, RACING, 
  * @property blinks Whether buttons light up with every press of turbo. Otherwise they stay lit while they're held.
  * @property snaps Whether buttons line up with each other while they're moved in the editor.
  * @property turbo For every button without its own, while the turbo button is on. [Turbo.OFF] if there's none.
+ * @property look For everything that a button doesn't have its own for.
  */
 data class Profile(
     val id: String,
@@ -129,6 +164,8 @@ data class Profile(
     val blinks: Boolean = true,
     val press: Strength = Strength.MEDIUM,
     val starts: List<Start> = emptyList(),
+    val look: Look = Look.USUAL,
+    val showsPlayer: Boolean = true,
 ) {
     val hasTurboButton get() = items.any { it.action == Action.Turbo }
 
@@ -143,6 +180,13 @@ data class Profile(
 
     /** The same for how a press feels, from [Item.press] or [Item.end]. */
     fun turnedOn(own: Strength?): Strength? = if ((own ?: press) != Strength.OFF) own else if (press != Strength.OFF) null else Strength.MEDIUM
+
+    /** How [item] is drawn in the end. */
+    fun lookOf(item: Item) = item.look.over(look)
+
+    /** The ids of all that are needed for it. */
+    val pictures get() = (items.map { it.look } + look).flatMap { it.pictures }.toSet()
+    val fonts get() = (items.map { it.look } + look).mapNotNull { it.fontFile }.toSet()
 
     fun extra(number: Int) = extras[number] ?: ExtraKey.new(number)
 
@@ -196,6 +240,8 @@ data class Profile(
                     turboOf(item),
                     item.feelsTurbo,
                     item.turbo != null && item.alwaysTurbo,
+                    lookOf(item),
+                    place.corners,
                 )
             },
         )

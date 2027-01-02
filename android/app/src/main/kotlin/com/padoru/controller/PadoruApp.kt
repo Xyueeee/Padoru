@@ -35,6 +35,7 @@ class PadoruApp : Application() {
     val gamepad by lazy { BluetoothGamepad(this, modes, wifi.phoneId) }
     val wifi by lazy { WifiGamepad(this, modes) }
     val usb by lazy { UsbGamepad(this, modes, wifi.phoneId) }
+    val backups by lazy { BackupLink(this, wifi, usb) }
     val vibrate by lazy { Vibrate(this) }
     val profiles by lazy {
         val prefs = getSharedPreferences("profiles", Context.MODE_PRIVATE)
@@ -47,6 +48,8 @@ class PadoruApp : Application() {
         )
     }
     val groups by lazy { SavedGroups(ProfileStore(File(filesDir, "groups")), disk, ::newId, ::sayNotSaved) }
+    val pictures by lazy { Pictures(this) }
+    val fonts by lazy { Fonts(this) { pictures.changed() } }
     val macros by lazy { Macros(File(filesDir, "macros"), disk, ::newId, ::sayNotSaved) }
     private val disk by lazy { Executors.newSingleThreadExecutor() }
 
@@ -64,6 +67,7 @@ class PadoruApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        pictures.clean(listOf("profiles", "groups").map { File(filesDir, it) })
         // First, as everything else saves something as soon as it's used.
         if (guidePrefs.contains(IS_OPEN)) return
         val info = packageManager.getPackageInfo(packageName, 0)

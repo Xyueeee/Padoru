@@ -253,6 +253,16 @@ No. Android doesn't let an app's controller do that, so wake the PC first.
 ? How do I change between dark and light?
 On the phone, open App settings in the menu, then Theme. On the PC, open Settings.
 
+? Can I block notifications while I play?
+@words do not disturb dnd messages calls popup quiet
+Yes. In the phone's menu, open App settings and turn on Block notifications [quiet]. Android asks you once to allow it. It's only on while Padoru is open, and your phone's Do not disturb settings decide who can still call.
+
+? Can the screen go off, or stop turning around?
+@words battery rotate rotation orientation flip sleep timeout
+Yes. In the phone's menu, open App settings.
+[screen] Keep the screen on: turn it off to save battery. Your phone then turns the screen off as usual.
+[lock] Lock rotation: the screen stays as it is, even if you turn the phone around.
+
 = Layouts
 
 ? A button is missing or too small
@@ -280,7 +290,67 @@ Drag buttons to move them. Tap one to select it, then drag a corner of its frame
 [grip] Drag to move the bar
 
 ? Does a button follow the layout's settings or its own?
-Its own always win. The layout's settings for turbo and tactile feedback are for every button that's set to Default. Once you choose something else for a button, it stays like that, even if you change the layout later. To follow the layout again, choose Default.
+Its own always win. The layout's settings for turbo, tactile feedback and style are for every button that's set to Default or Same as layout. Once you choose something else for a button, it stays like that, even if you change the layout later. To follow the layout again, choose Default or Same as layout.
+
+? How do I change how the buttons look?
+In the editor, tap an empty spot for the whole layout, or select a button or group. Open the options [options], then Style [look]. Pick one of the boxes, or change each part below them:
+[shape] Shape
+[letters] Letters
+[letter_color] Letter colour
+[fill] Fill
+[outline] Outline colour
+[press] Pressed colour
+[ground] Background, for the whole layout
+With Opacity, what's behind shows through. Each colour remembers its own.
+A button with its own style keeps it when you change the layout's.
+For an exact colour, open Another colour and type its code, such as #1E88E5 or 30, 136, 229.
+@words hex rgb hsl hsv opacity transparency alpha design color colour theme appearance transparent solid fill letters skin
+
+? Can I change how a joystick looks?
+@words stick thumbstick ring circle knob outer inner
+Yes, in two parts. In the editor, select the stick, open the options [options], then Style [look].
+[stick_inner] Inner circle is what moves with your thumb.
+[stick_outer] Outer circle is what it moves in.
+Each can have its own colour or picture.
+For all joysticks at once, tap an empty spot first. There, Fill [fill] is also the inner circle, and the other one is called Joystick outer circle.
+
+? Can I change the colour of a pressed button?
+@words light lights up flash blink highlight glow press
+Yes. Under Style [look], open Pressed colour [press]. A linear trigger fills with it as far as you pull. Automatic is white on dark and black on light, so that you always notice it. With No change, nothing lights up.
+With turbo, buttons light up with every press. To let them stay lit instead, open Turbo [turbo] in the layout's options and turn off Show every turbo press.
+
+? Can I use my own pictures?
+Yes, inside buttons and behind them. In the editor, open the options [options], then Style [look]. For a button or group, open Fill, then Picture [picture]. For the whole layout, tap an empty spot first. Picture is under Fill, and under Background [ground].
+Drag the picture to move it and pinch to zoom. It can also be smaller than what it's on. Empty space then sets the colour around it.
+Padoru keeps its own copy on the phone, and exported layouts include it.
+@words photo image wallpaper background gallery crop fit
+
+? Can I write my own text on a button?
+Yes, up to 4 letters, numbers or signs. In the editor, select only that button, open the options [options], then Style [look], Letters [letters] and Own text. It doesn't change what the button does.
+@words rename label custom name letters
+
+? Can I use another font?
+Yes. In the editor, open the options [options], then Style [look], Letters [letters] and Font [font]. Size is there too.
+Default is Padoru's own font, and looks the same on every phone. Phone's font is the one from Android's settings. Below are more that are in the app or came with the phone. For any other, choose Add a font and open its .ttf or .otf file.
+For the whole layout, tap an empty spot first. For one button or group, select it.
+Exported layouts and backups include fonts that you added. For one that came with the phone, another phone shows the default font if it doesn't have it.
+@words typeface ttf otf lettering handwriting size bigger smaller text download
+
+? How do I change the shape of a button?
+In the editor, select it, open the options [options], then Style [look] and Shape [shape]. You can choose everything right when you add one, too. Two of the same button can look completely different.
+To stretch a button, select only that one and drag one of its sides. A corner keeps its proportions.
+@words oval long wide stretch round circle pill square rectangle trigger tall
+
+? Can I have PlayStation or Nintendo buttons?
+On the phone, yes. Under Style [look], pick PlayStation or Nintendo, or choose only the signs under Letters [letters]. With Nintendo, A and B are swapped, and so are X and Y. Each place still does the same in the game.
+
+? Why doesn't my game show PlayStation or Nintendo buttons?
+Padoru only changes what's on the phone. For the PC, it's always an Xbox controller, as that works in nearly every game. So games show A, B, X and Y. Some let you choose other signs in their own settings.
+@words ps4 ps5 dualshock dualsense switch cross circle square triangle
+
+? Can the connection icons be smaller?
+Yes. In the editor, select them, then open the options [options]. You can show only the active icons, a dot with a word, three dots, or one dot, and hide the player number.
+@words status lights hide grey indicator minimal player number
 
 ? Buttons jump while I move them
 They line up with the others. To turn that off, tap an empty spot in the editor, then the options icon [options], and turn off Snapping [snap].
@@ -302,6 +372,14 @@ Yes, and its macros come along.
 1. In the phone's menu, open Layout, tap the layout and choose Export layout [export].
 2. Send the file to the other phone, or save it in a place like Google Drive.
 3. On the other phone, open Layout and choose Import layout [import].
+
+? Can I back up my layouts to the PC?
+@words save keep copy restore sync new phone lost transfer cloud
+Yes, with their macros and pictures. Connect over Wi-Fi or a cable (WinUSB or USB Tethering) first.
+1. In the phone's menu, open Layout, tap the layout and choose Back up to the PC [backup].
+2. To get it back, open Layout and choose From the PC [pc]. This works on every phone that's connected to the same PC.
+On the PC, Backups in the menu shows them all. You can delete them there too.
+Each layout has one backup, which a new one replaces. Macros that no layout starts and saved groups aren't in it.
 
 ? What happens if I import something I already have?
 If you already have the same layout, nothing changes. If yours is different, you choose between Replace mine and Keep both. Macros are never replaced. One that does exactly the same isn't added again, and a different one with the same name gets a number.
@@ -334,7 +412,8 @@ Extra keys for your macros. Games don't see the key itself, so without a macro i
 A button with turbo repeats its press while you hold it, such as to shoot faster.
 
 ? How do I use turbo?
-In the editor, tap the plus icon [add], open Single buttons and add the Turbo button [turbo]. While you play, it turns turbo on and off for every button that's set to Default. To change their speed, tap an empty spot, open the options [options], then Turbo.
+For the whole layout, add a Turbo button. In the editor, tap an empty spot, open the options [options], then Turbo [turbo] and Add a Turbo button. While you play, it turns turbo on and off for every button that's set to Default. The speed is on the same page.
+For single buttons, see the next question.
 
 ? Can only some buttons have turbo?
 Yes. In the editor, select one, open the options [options], then Turbo, and choose a speed. With Always on, it also works while the Turbo button is off. To leave a button out, turn its turbo off. The D-pad, the sticks, View, Home and Menu start without it.
@@ -359,7 +438,16 @@ For something longer, let one macro start the next. Put M2 in your layout and ch
 @words limit maximum max time length duration longer minute seconds chain combine loop endless
 
 ? How do I start a macro while I play?
-In the editor, tap an empty spot, open the options [options], then Macros. Choose an extra key from M1 to M8, or New combination for 2 to 4 buttons pressed together, such as A + B. Then choose the macro. Each layout has its own.
+In the editor, tap an empty spot, open the options [options], then Macros [macro]. Choose an extra key from M1 to M8, or New combination for 2 to 4 buttons, such as A + B. Then choose the macro. Each layout has its own.
+
+? Can I turn a macro off without losing it?
+@words disable pause temporary keep combination
+Yes. In the editor, open Macros [macro] in the layout's options, then the key or combination, and turn off Active. Its macro and how it runs are kept until you turn it on again.
+
+? How do I press a combination?
+@words hold together chord shortcut accident timing same time
+Press its buttons together, or hold one and then press the other. While you hold the first, you can press the other again and again. The game gets the button that you held first, but not the one that started the macro.
+If it starts by accident, open the combination and choose Only at the same moment.
 
 ? How do I change a macro?
 Open it under Macros. Each press is a block, also in a recording. Tap one to change its button or time, move it, duplicate it or delete it. Add after this puts a new block or another recording behind it. Play [play] shows the result, and the PC gets nothing. Stop [stop] goes back to the start. Tap the save icon [save] when you're done. Until then, games still get the old one.
@@ -377,7 +465,7 @@ Yes. Tap its block, then Movement. Drag the dot to where it should go. To move i
 Once plays the macro to its end, even if you let go. Hold repeats it until you let go. Toggle repeats it until you press the key again.
 
 ? Do the buttons of a combination still work alone?
-Yes, but they reach the game up to 0.05 seconds later than usual, as Padoru waits for the others. Pressed together, the game only gets the macro. If your layout has one of the buttons twice, either works.
+Yes, but they reach the game up to 0.05 seconds later than usual, as Padoru waits for the others. Pressed together, the game only gets the macro. While the combination is off, nothing waits. If your layout has one of the buttons twice, either works.
 
 = Vibration
 

@@ -76,6 +76,8 @@ class ConnectionPage(private val context: Context, app: PadoruApp, private val c
             Page.IMPORT -> R.string.import_layout
             Page.RENAME -> R.string.rename
             Page.DELETE -> R.string.delete_layout
+            Page.BACKUP -> R.string.backup
+            Page.BACKUPS -> R.string.backups
             Page.MACROS -> R.string.macros
             Page.SETTINGS -> R.string.settings
             Page.THEME -> R.string.theme
@@ -100,7 +102,7 @@ class ConnectionPage(private val context: Context, app: PadoruApp, private val c
                 screen.openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)), Settings.ACTION_SETTINGS)
             },
         )
-        Page.LAYOUT, Page.PROFILE, Page.NEW, Page.IMPORT, Page.RENAME, Page.DELETE, Page.MACROS, Page.SETTINGS, Page.THEME, Page.HELP, Page.ANSWER -> emptyList()
+        Page.LAYOUT, Page.PROFILE, Page.NEW, Page.IMPORT, Page.RENAME, Page.DELETE, Page.BACKUP, Page.BACKUPS, Page.MACROS, Page.SETTINGS, Page.THEME, Page.HELP, Page.ANSWER -> emptyList()
     }
 
     private fun overview(): List<Row> {

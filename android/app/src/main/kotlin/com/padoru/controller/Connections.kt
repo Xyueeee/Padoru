@@ -526,6 +526,7 @@ class Connections(private val context: Context, app: PadoruApp, private val isIn
         isStillRemoved = wasRemoved && modes.wantsBack && SystemClock.uptimeMillis() - wantedMs >= ANSWER_MS,
         isComingBack = mayPairAgain && SystemClock.uptimeMillis() - wantedMs < ANSWER_MS,
         isOverdue = SystemClock.uptimeMillis() - wantedMs >= CABLE_MS && usb.pluggedMs.let { it != null && SystemClock.uptimeMillis() - it >= CABLE_MS },
+        isOffNetwork = !wifi.hasNetwork,
     )
 
     private fun isOnBluetooth() = connection == Connection.BLUETOOTH || handover.kept == Connection.BLUETOOTH || handover.helper == Connection.BLUETOOTH

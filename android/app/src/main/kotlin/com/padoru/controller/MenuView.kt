@@ -44,6 +44,9 @@ import kotlin.math.ceil
 /** What's at the end of a row. */
 enum class End { NONE, ARROW, CHOSEN, NOT_CHOSEN, ON, OFF }
 
+/** The key of a note at the top of a page, about something that the user just did. */
+const val NEWS = "news"
+
 /**
  * One line of a page. Rows with the same content are equal, whatever a tap does, so that only what changed is drawn again.
  *
@@ -51,6 +54,7 @@ enum class End { NONE, ARROW, CHOSEN, NOT_CHOSEN, ON, OFF }
  * @property color Of the icon and the [detail], or of the whole text of a note.
  * @property isDim Whether it can't work right now. The [detail] says why, so that stays readable.
  * @property isNote Whether it's only text, without a line below.
+ * @property isHeader Whether it's the name of the rows below it, so that it's closer to those than to the ones above.
  * @property preview A layout to draw in place of the icon.
  * @property isText Whether that's what the page is about, so that it's easy to read.
  * @property isName Whether the [title] is a name, so that it stays on one line. Anything to read isn't.
@@ -59,6 +63,8 @@ enum class End { NONE, ARROW, CHOSEN, NOT_CHOSEN, ON, OFF }
  * @property isMarked Whether it stands out, as it was picked elsewhere.
  * @property buttons More that can be done with it, as icons before the [end].
  * @property status How it's going, below the [detail]. Null if there's nothing to say.
+ * @property swatch A colour to show in place of the [icon].
+ * @property face What to write the [title] in, for a font to choose.
  * @property statusColor Of the [status], so that it doesn't look like a part of the [detail].
  */
 data class Row(
@@ -70,6 +76,7 @@ data class Row(
     val iconColor: Int = color,
     val end: End = End.NONE,
     val isNote: Boolean = false,
+    val isHeader: Boolean = false,
     val isDim: Boolean = false,
     val isText: Boolean = false,
     val isName: Boolean = false,
@@ -80,6 +87,8 @@ data class Row(
     val preview: Profile? = null,
     val isMarked: Boolean = false,
     val buttons: List<Row> = emptyList(),
+    val swatch: Int? = null,
+    val face: Typeface? = null,
 ) {
     var onTap: (() -> Unit)? = null
 
@@ -167,6 +176,9 @@ class MenuView(context: Context, private val onOpen: (Page) -> Unit, onBack: () 
     /** How far each page was scrolled. */
     private val places = HashMap<Page?, Int>()
 
+    /** What the page last said about something the user did. */
+    private var news: String? = null
+
     init {
         setBackgroundColor(context.getColor(R.color.background))
         isClickable = true // Or touches would reach the controller below.
@@ -213,7 +225,8 @@ class MenuView(context: Context, private val onOpen: (Page) -> Unit, onBack: () 
             this.name.keepOnOneLine(page != Page.ANSWER)
             this.name.text = name
         }
-        if (page != this.page) {
+        val isSame = page == this.page
+        if (!isSame) {
             places[this.page] = scroll.scrollY
             // Going back leads to where the user was, and anything else starts at the top.
             val place = if (this.page?.parent == page) places[page] ?: 0 else 0
@@ -233,6 +246,10 @@ class MenuView(context: Context, private val onOpen: (Page) -> Unit, onBack: () 
         }
         for ((which, view) in sections) view.isSelected = which == section
         rows.show(new)
+        // It's at the top, and what the user tapped can be further down.
+        val news = new.find { it.key == NEWS }?.title
+        if (isSame && news != null && news != this.news) scroll.post { scroll.smoothScrollTo(0, 0) }
+        this.news = news
     }
 
     fun hide() {
@@ -280,7 +297,7 @@ fun LinearLayout.show(rows: List<Row>) {
     while (childCount > rows.size) removeViewAt(childCount - 1)
     for ((i, row) in rows.withIndex()) {
         if (i >= childCount) addView(RowView(context, isSection = false))
-        (getChildAt(i) as RowView).show(row)
+        (getChildAt(i) as RowView).show(row, isFirst = i == 0)
     }
 }
 
@@ -291,7 +308,7 @@ class RowList(context: Context) : ListView(context) {
         override fun getCount() = rows.size
         override fun getItem(at: Int) = rows[at]
         override fun getItemId(at: Int) = at.toLong()
-        override fun getView(at: Int, old: View?, parent: ViewGroup) = (old as? RowView ?: RowView(context, isSection = false)).apply { show(rows[at]) }
+        override fun getView(at: Int, old: View?, parent: ViewGroup) = (old as? RowView ?: RowView(context, isSection = false)).apply { show(rows[at], isFirst = at == 0) }
     }
 
     init {
@@ -403,7 +420,7 @@ private class RowView(context: Context, private val isSection: Boolean) : Linear
         gravity = Gravity.CENTER_VERTICAL
         setPadding(px(12), px(if (isSection) 8 else 10), px(12), px(if (isSection) 8 else 10))
         addView(icon, LayoutParams(px(if (isSection) 20 else 24), px(if (isSection) 20 else 24)).apply { marginEnd = px(16) })
-        if (!isSection) addView(preview, LayoutParams(px(88), px(40)).apply { marginEnd = px(16) })
+        if (!isSection) addView(preview, LayoutParams(px(PreviewView.WIDTH), px(PreviewView.HEIGHT)).apply { marginEnd = px(16) })
         val text = LinearLayout(context).apply {
             orientation = VERTICAL
             addView(title)
@@ -420,7 +437,10 @@ private class RowView(context: Context, private val isSection: Boolean) : Linear
     /** For the title in one line. Only right for sections. */
     val neededWidth get() = ceil(title.paint.measureText(title.text.toString())).toInt() + px(20 + 16 + 2 * 12 + 2)
 
-    fun show(row: Row) {
+    fun show(row: Row, isFirst: Boolean = false) {
+        // A header is closer to what it's the header of.
+        if (!isSection) setPadding(px(12), px(if (!row.isHeader) 10 else if (isFirst) 4 else 24), px(12), px(if (row.isHeader) 4 else 10))
+        isAccessibilityHeading = row.isHeader
         val before = shown
         // Another row took this place while a finger was on it, so the tap isn't meant for that.
         if (before != null && before.key != row.key && isPressed) isPressed = false
@@ -433,19 +453,23 @@ private class RowView(context: Context, private val isSection: Boolean) : Linear
         }
         if (row == before) return
         shown = row
-        icon.visibility = if (row.icon == null) GONE else VISIBLE
+        icon.visibility = if (row.icon == null && row.swatch == null) GONE else VISIBLE
         if (row.icon != null) {
             icon.setImageResource(row.icon)
             icon.imageTintList = ColorStateList.valueOf(context.getColor(if (isSection) sectionColor(isSelected) else row.iconColor))
+        }
+        if (row.swatch != null) {
+            icon.setImageDrawable(swatch(context, row.swatch))
+            icon.imageTintList = null
         }
         preview.visibility = if (row.preview == null) GONE else VISIBLE
         row.preview?.let(preview::show)
         title.keepOnOneLine(row.isName)
         title.text = if (row.hasIcons) withIcons(context, row.title) else row.title
-        title.textSize = if (row.isNote && !row.isText) 14f else 16f
+        title.textSize = if (row.isHeader || row.isNote && !row.isText) 14f else 16f
         title.setLineSpacing(if (row.hasIcons) 6 * dp else 0f, 1f) // The icons are as high as a line.
-        title.typeface = if (row.isPassing) ITALIC else if (row.isText) Typeface.DEFAULT else MEDIUM
-        title.setTextColor(context.getColor(if (row.isText) R.color.text else if (row.isNote) row.color else if (isSection) sectionColor(isSelected) else if (row.isDim) R.color.light_off else R.color.text))
+        title.typeface = if (row.isPassing) ITALIC else if (row.isText) Typeface.DEFAULT else row.face ?: MEDIUM
+        title.setTextColor(context.getColor(if (row.isText) R.color.text else if (row.isNote || row.isHeader) row.color else if (isSection) sectionColor(isSelected) else if (row.isDim) R.color.light_off else R.color.text))
         detail.text = row.detail
         detail.visibility = if (row.detail == null) GONE else VISIBLE
         detail.setTextColor(context.getColor(row.color))
@@ -465,7 +489,7 @@ private class RowView(context: Context, private val isSection: Boolean) : Linear
             marginStart = px(if (row.buttons.isEmpty()) 12 else 4)
         }
         end.show(row.end)
-        minimumHeight = px(if (row.isNote && row.onTap == null) 0 else if (isSection) 44 else 56)
+        minimumHeight = px(if ((row.isNote || row.isHeader) && row.onTap == null) 0 else if (isSection) 44 else 56)
         if (!isSection) background = if (row.onTap == null) null else touchable(context, if (row.isMarked) R.color.fill else null)
         invalidate()
     }
@@ -483,7 +507,7 @@ private class RowView(context: Context, private val isSection: Boolean) : Linear
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (isSection || shown?.isNote != false) return
+        if (isSection || shown?.let { it.isNote || it.isHeader } != false) return
         canvas.drawRect(0f, height - dp.coerceAtLeast(1f), width.toFloat(), height.toFloat(), line)
     }
 

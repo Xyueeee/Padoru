@@ -35,7 +35,11 @@ class PresetsTest {
         for (preset in Preset.entries) {
             val profile = Presets.of(preset)
             assertEquals(preset, profile.preset)
-            val added = if (preset == Preset.LEVERLESS) Action.ARROWS else emptyList()
+            val added = when (preset) {
+                Preset.LEVERLESS -> Action.ARROWS
+                Preset.RETRO -> listOf(Action.Turbo)
+                else -> emptyList()
+            }
             assertEquals("$preset", Presets.STANDARD.items.map { it.action }.toSet() - missing[preset].orEmpty().toSet() + added, profile.items.map { it.action }.toSet())
             assertEquals("$preset", profile.items.size, profile.items.map { it.action }.toSet().size)
         }
@@ -83,8 +87,8 @@ class PresetsTest {
 
     @Test fun `for racing and shooters, what's pressed most is the largest on the right`() {
         for (preset in listOf(Preset.RACING, Preset.SHOOTER)) {
-            val right = Presets.of(preset).items.filter { it.place.anchor == Anchor.RIGHT && it.place.round && it.action !is Action.Stick }
-            assertEquals(Action.Trigger(left = false), right.maxBy { it.place.halfWidth }.action)
+            val right = Presets.of(preset).items.filter { it.place.anchor == Anchor.RIGHT && it.action !is Action.Stick }
+            assertEquals(Action.Trigger(left = false), right.maxBy { it.place.halfWidth * it.place.halfHeight }.action)
         }
     }
 
@@ -114,6 +118,6 @@ class PresetsTest {
     }
 
     @Test fun `in every layout, what's pressed often has the default turbo, and the rest has none`() {
-        for (preset in Preset.entries) for (item in Presets.of(preset).items) assertEquals("$preset ${item.action}", if (item.action in Action.OFTEN) null else Turbo.OFF, item.turbo)
+        for (preset in Preset.entries) for (item in Presets.of(preset).items) assertEquals("$preset ${item.action}", if (item.action in Action.OFTEN || !item.action.canRepeat) null else Turbo.OFF, item.turbo)
     }
 }

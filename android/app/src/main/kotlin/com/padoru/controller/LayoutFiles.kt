@@ -27,6 +27,14 @@ class LayoutFiles(private val activity: Activity) {
     /** The same. Shows all files, as Android doesn't know this kind. */
     fun askWhich(code: Int) = ask(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), code)
 
+    /** For a picture. Most phones have a window of their own for that, which shows the newest photos first and needs no permission. */
+    fun askPicture(code: Int) = try {
+        activity.startActivityForResult(Intent(PICK_IMAGES).setType("image/*"), code)
+        true
+    } catch (_: ActivityNotFoundException) {
+        ask(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*"), code)
+    }
+
     private fun ask(question: Intent, code: Int): Boolean = try {
         activity.startActivityForResult(question.addCategory(Intent.CATEGORY_OPENABLE), code)
         true
@@ -35,15 +43,19 @@ class LayoutFiles(private val activity: Activity) {
         false
     }
 
-    /** [onDone] gets whether it worked. The place can be far away, so this may take long. */
-    fun write(text: String, to: Uri, onDone: (Boolean) -> Unit) {
+    /** [onDone] gets what to tell the user. The place can be far away, so this may take long. */
+    fun write(text: () -> String, to: Uri, onDone: (Int) -> Unit) {
         val files = activity.applicationContext.contentResolver
         inBackground(onDone) {
             var isOpen = false
-            val worked = attempt { files.openOutputStream(to, "wt")?.use { isOpen = true; it.write(text.toByteArray()) } } != null
+            var problem = R.string.export_failed
+            val worked = attempt {
+                val all = try { LayoutFile.bytesOf(text()) } catch (e: LayoutFile.TooLarge) { problem = R.string.export_large; throw e }
+                files.openOutputStream(to, "wt")?.use { isOpen = true; it.write(all) }
+            } != null
             // Or a broken one would stay. If it couldn't even be opened, it may be an older file of the user, which is still whole.
             if (!worked && (isOpen || attempt { files.openFileDescriptor(to, "r")?.use { it.statSize } } == 0L)) attempt { DocumentsContract.deleteDocument(files, to) }
-            worked
+            if (worked) R.string.export_done else problem
         }
     }
 
@@ -51,17 +63,6 @@ class LayoutFiles(private val activity: Activity) {
     fun read(from: Uri, onDone: (LayoutFile.Result?) -> Unit) {
         val files = activity.applicationContext.contentResolver
         inBackground(onDone) { attempt { files.openInputStream(from)?.use { start(it, LayoutFile.MOST_BYTES + 1) } }?.let(LayoutFile::read) }
-    }
-
-    private fun start(of: InputStream, most: Int): ByteArray {
-        val all = ByteArrayOutputStream()
-        val part = ByteArray(64 * 1024)
-        while (all.size() < most) {
-            val length = of.read(part, 0, minOf(part.size, most - all.size()))
-            if (length < 0) break
-            all.write(part, 0, length)
-        }
-        return all.toByteArray()
     }
 
     private fun <T> inBackground(onDone: (T) -> Unit, work: () -> T) {
@@ -78,10 +79,27 @@ class LayoutFiles(private val activity: Activity) {
         null.also { Log.w(TAG, "file", e) }
     } catch (e: RuntimeException) {
         null.also { Log.w(TAG, "file", e) }
+    } catch (e: OutOfMemoryError) {
+        null.also { Log.w(TAG, "file", e) } // With many pictures on an old phone.
     }
 
     private companion object {
         const val TAG = "Padoru"
+
+        /** From [android.provider.MediaStore], which only has it since Android 13. Google brought the window to older ones. */
+        const val PICK_IMAGES = "android.provider.action.PICK_IMAGES"
         const val TYPE = "application/octet-stream" // Anything more exact, and Android adds an ending of its own.
     }
+}
+
+/** At most this much of it, as it can be endless. */
+fun start(of: InputStream, most: Int): ByteArray {
+    val all = ByteArrayOutputStream()
+    val part = ByteArray(64 * 1024)
+    while (all.size() < most) {
+        val length = of.read(part, 0, minOf(part.size, most - all.size()))
+        if (length < 0) break
+        all.write(part, 0, length)
+    }
+    return all.toByteArray()
 }

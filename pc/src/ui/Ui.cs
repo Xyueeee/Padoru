@@ -25,6 +25,9 @@ namespace Padoru
         const int DarkTitle = 20, TitleColor = 35;
         static bool isLight;
 
+        /// <summary>Whether the windows are light now.</summary>
+        public static bool IsLightNow { get { return isLight; } }
+
         public static object Load(string name)
         {
             using (Stream file = Assembly.GetExecutingAssembly().GetManifestResourceStream(name + ".xaml")) return XamlReader.Load(file);

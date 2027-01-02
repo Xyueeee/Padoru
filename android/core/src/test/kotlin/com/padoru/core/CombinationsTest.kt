@@ -26,8 +26,23 @@ class CombinationsTest {
         assertEquals(GamepadState(), combinations.touch(held(), 520))
     }
 
-    @Test fun `alone, a button comes through after the wait, and the others at once`() {
+    @Test fun `one can be held first, which the game keeps, and then the other starts it every time`() {
         val combinations = Combinations(listOf(ab))
+        combinations.touch(held(a), 0)
+        assertEquals(held(a), combinations.touch(held(a), 50))
+        assertEquals("only the new one is kept from the game", held(a), combinations.touch(held(a, b), 900))
+        assertEquals(listOf(ab), combinations.takeStarted())
+        assertEquals(true, combinations.isHeld(ab))
+        assertEquals(held(a), combinations.touch(held(a), 950))
+        assertEquals(false, combinations.isHeld(ab))
+        combinations.touch(held(a, b), 1000)
+        assertEquals(listOf(ab), combinations.takeStarted())
+        combinations.touch(held(b), 1100)
+        assertEquals("the one that was held is gone", false, combinations.isHeld(ab))
+    }
+
+    @Test fun `alone, a button comes through after the wait, and the others at once`() {
+        val combinations = Combinations(listOf(ab), setOf(ab))
         assertEquals(held(x), combinations.touch(held(a, x), 0))
         assertEquals(held(a, x), combinations.touch(held(a, x), 50))
         assertEquals("too late", held(a, x), combinations.touch(held(a, b, x), 60))

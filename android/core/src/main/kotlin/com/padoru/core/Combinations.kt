@@ -1,10 +1,13 @@
 package com.padoru.core
 
 /**
- * Finds buttons that are pressed at the same time to start something, and keeps them from the game. That takes a short wait
- * for each button that's in one of [all], as it isn't clear before that whether another one follows.
+ * Finds buttons that are held together to start something. Those that are pressed in the same moment are kept from the game. That
+ * takes a short wait for each button that's in one of [all], as it isn't clear before that whether another one follows. What was
+ * held before that stays with the game, as on controllers with a key for second functions.
+ *
+ * @param together Those of [all] that only start if all of it is pressed in the same moment.
  */
-class Combinations(private val all: List<Set<Action>>) {
+class Combinations(private val all: List<Set<Action>>, private val together: Set<Set<Action>> = emptySet()) {
     private val members = all.flatten().toSet()
 
     /** Until when each one waits for others. */
@@ -29,7 +32,7 @@ class Combinations(private val all: List<Set<Action>>) {
     /** When to call [touch] again, also if nothing changed. */
     val nextMs: Long? get() = (waiting.values + late.values).minOrNull()
 
-    fun isHeld(combination: Set<Action>) = used.containsAll(combination)
+    fun isHeld(combination: Set<Action>) = combination.all { it in used || it in passed }
 
     /** What was started since the last call. */
     fun takeStarted(): List<Set<Action>> = started.also { started = mutableListOf() }
@@ -59,11 +62,13 @@ class Combinations(private val all: List<Set<Action>>) {
 
     /** @param isLast Whether one of them was let go of, so that waiting for more makes no sense. */
     private fun start(now: Long, isLast: Boolean) {
-        val complete = all.filter { waiting.keys.containsAll(it) }.maxByOrNull { it.size } ?: return
+        fun isComplete(it: Set<Action>) = waiting.keys.containsAll(it) || it !in together && it.any(waiting::containsKey) && it.all { part -> part in waiting || part in passed }
+        val complete = all.filter(::isComplete).maxByOrNull { it.size } ?: return
+        val new = complete.filter(waiting::containsKey).toSet()
         val isMorePossible = all.any { it.size > complete.size && it.containsAll(complete) }
-        if (isMorePossible && !isLast && complete.none { now >= waiting.getValue(it) }) return
-        waiting -= complete
-        used += complete
+        if (isMorePossible && !isLast && new.none { now >= waiting.getValue(it) }) return
+        waiting -= new
+        used += new
         started += complete
     }
 

@@ -16,7 +16,23 @@ class GridView(context: Context) : View(context) {
         typeface = MEDIUM
     }
     private val name = context.getString(R.string.editor_mode)
-    private val color = context.getColor(R.color.text) and 0xFFFFFF
+
+    /** Without its opacity. */
+    var color = context.getColor(R.color.text) and 0xFFFFFF
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    /** For lines next to those, as a picture can be dark in one place and light in another. */
+    var edge: Int? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value == null) words.clearShadowLayer() else words.setShadowLayer(2 * resources.displayMetrics.density, 0f, 0f, value or (0xFF shl 24))
+            invalidate()
+        }
 
     /** The middle is that of what the camera leaves free, as for the buttons. */
     var area = Area(0f, 0f)
@@ -39,9 +55,16 @@ class GridView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (area.width <= 0 || area.height <= 0) return
+        edge?.let { draw(canvas, it, line.strokeWidth) }
+        draw(canvas, color, 0f)
+        words.color = color or WORDS
+        canvas.drawText(name, area.before + wordsX, height - words.textSize, words)
+    }
+
+    private fun draw(canvas: Canvas, color: Int, by: Float) {
         val step = STEP * Profile.unit(area.width, area.height)
-        val x = area.before + area.width / 2
-        val y = area.height / 2
+        val x = area.before + area.width / 2 + by
+        val y = area.height / 2 + by
         line.color = color or FAINT
         for (i in 1..(maxOf(width, height) / step).toInt()) for (at in listOf(-i * step, i * step)) {
             canvas.drawLine(x + at, 0f, x + at, height.toFloat(), line)
@@ -50,8 +73,6 @@ class GridView(context: Context) : View(context) {
         line.color = color or CLEAR
         canvas.drawLine(x, 0f, x, height.toFloat(), line)
         canvas.drawLine(0f, y, width.toFloat(), y, line)
-        words.color = color or WORDS
-        canvas.drawText(name, area.before + wordsX, height - words.textSize, words)
     }
 
     private companion object {

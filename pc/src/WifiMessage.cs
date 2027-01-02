@@ -13,7 +13,7 @@ namespace Padoru
     sealed class WifiMessage
     {
         const byte BeaconType = 1, JoinType = 2, PcKeyType = 3, WelcomeType = 4, InputType = 5, RevealType = 6;
-        const byte UnpairType = 7, ModeType = 9, FeedbackType = 12, QuestionType = 13, AnswerType = 14; // 8, 10 and 11 are only for the cable.
+        const byte UnpairType = 7, ModeType = 9, FeedbackType = 12, QuestionType = 13, AnswerType = 14, MeetType = 15; // 8, 10 and 11 are only for the cable.
         const int HeaderSize = 5, IdSize = 8, CounterSize = 4, ReportSize = 13, SignatureSize = 8, StateSize = 3, MaxName = 40, CommitmentSize = 32, PublicKeySize = 64;
         const int BodyStart = HeaderSize + IdSize;
         const int NameStart = BodyStart + 1 + CommitmentSize;
@@ -21,6 +21,7 @@ namespace Padoru
         const int UnpairSize = BodyStart + IdSize + CounterSize + SignatureSize;
         const int ModeSize = UnpairSize + StateSize;
         const int AnswerSize = UnpairSize + 3;
+        const int MeetSize = UnpairSize + 2 + Transfer.NonceSize;
         const byte PhoneReportId = 1;
 
         byte[] packet;
@@ -43,6 +44,10 @@ namespace Padoru
 
         /// <summary>From answers only, the question's number, and the 2 bytes for <see cref="Latency.Answered"/>.</summary>
         public byte[] Answer { get; private set; }
+
+        /// <summary>From a phone that wants to be connected to, see <see cref="Transfer"/>. Null in all others.</summary>
+        public byte[] Nonce { get; private set; }
+        public int Port { get; private set; }
 
         /// <summary>Set once it turned out to be genuine, new and from a connected phone.</summary>
         public bool IsAccepted;
@@ -92,6 +97,13 @@ namespace Padoru
                     message.Session = Part(packet, BodyStart, IdSize);
                     message.Counter = BitConverter.ToUInt32(packet, BodyStart + IdSize);
                     message.Answer = Part(packet, BodyStart + IdSize + CounterSize, 3);
+                    return message;
+                case MeetType:
+                    if (packet.Length != MeetSize) return null;
+                    message.Session = Part(packet, BodyStart, IdSize);
+                    message.Counter = BitConverter.ToUInt32(packet, BodyStart + IdSize);
+                    message.Port = BitConverter.ToUInt16(packet, BodyStart + IdSize + CounterSize);
+                    message.Nonce = Part(packet, BodyStart + IdSize + CounterSize + 2, Transfer.NonceSize);
                     return message;
                 case RevealType:
                     if (packet.Length != BodyStart + PublicKeySize) return null;

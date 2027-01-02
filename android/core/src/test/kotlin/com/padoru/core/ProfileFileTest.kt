@@ -94,7 +94,7 @@ class ProfileFileTest {
         assertNotNull(ProfileFile.read(text))
         val bad = mapOf(
             "empty" to "", "no JSON" to "hello", "a list" to "[]", "nothing in it" to "{}", "cut off" to text.dropLast(20),
-            "newer" to changed("\"version\":1", "\"version\":2"), "version 0" to changed("\"version\":1", "\"version\":0"),
+            "newer" to changed("\"version\":1", "\"version\":3"), "version 0" to changed("\"version\":1", "\"version\":0"),
             "no version" to changed("\"version\"", "\"v\""),
             "unknown preset" to changed("\"STANDARD\"", "\"OTHER\""), "unknown anchor" to changed("\"LEFT\"", "\"TOP\""),
             "unknown control" to changed("\"action\":\"LB\"", "\"action\":\"Z\""),
@@ -160,6 +160,22 @@ class ProfileFileTest {
         assertEquals("one without a name has its usual one", ExtraKey.new(1), ProfileFile.read(text.replace("\"1\":", "\"2\":"))?.extras?.get(1))
         assertEquals("never changes", listOf("ONCE", "WHILE_HELD", "UNTIL_PRESSED_AGAIN"), Run.entries.map { it.name })
         assertEquals("nothing starts with a key that isn't there", 1, ProfileFile.read(text.replace("[\"EXTRA_1\"]", "[\"EXTRA_2\"]"))?.starts?.size)
+    }
+
+    @Test fun `everything about the style comes back`() {
+        fun picture(id: String) = Picture(id, Fit.FIT, 1.5f, 0.5f, -0.25f, Look.BLACK)
+        val look = Look(
+            Design.SOLID, Letters.OWN, Look.PICTURE, 0xFF112233.toInt(), Look.NINTENDO, mapOf(Tone.PICTURE to 40, Tone.XBOX to 70), mapOf(Tone.OTHER to 50), mapOf(Tone.NINTENDO to 60),
+            "GO", picture("a1"), pressed = Look.XBOX, base = Look.PICTURE, basePicture = picture("b2"), baseSeen = mapOf(Tone.PICTURE to 30), font = Font("Dancing Script"), letterSize = 120,
+        )
+        val items = Presets.STANDARD.items.map { it.copy(look = look, place = it.place.copy(corners = Corners.TOP, halfHeight = 9f)) }
+        val profile = Presets.STANDARD.copy(
+            items = items, look = look.copy(font = Font("Mine", "d4"), base = Look.WHITE, pressed = Look.NONE, ground = Look.PICTURE, groundPicture = picture("c3"), groundSeen = mapOf(Tone.PICTURE to 20)), lightsStyle = LightsStyle.DOT, showsPlayer = false,
+            starts = listOf(Start(setOf(Action.Press(Button.A), Action.Press(Button.B)), "m1", Run.WHILE_HELD, isOn = false, isTogether = true)),
+        )
+        assertEquals(profile, ProfileFile.read(ProfileFile.write(profile)))
+        assertEquals(setOf("a1", "b2", "c3"), profile.pictures)
+        assertEquals(setOf("d4"), profile.fonts)
     }
 
     @Test fun `a D-pad with the default turbo is told from an older file without any`() {

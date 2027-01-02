@@ -6,7 +6,9 @@ import android.bluetooth.BluetoothAdapter
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +18,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
+import android.view.Surface
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -26,6 +29,7 @@ import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.padoru.core.Area
+import com.padoru.core.Font
 import com.padoru.core.Hint
 import com.padoru.core.Macro
 import com.padoru.core.MenuPath
@@ -59,6 +63,7 @@ class MainActivity : Activity() {
     private lateinit var menu: MenuView
     private lateinit var connectionPage: ConnectionPage
     private lateinit var settingsPage: SettingsPage
+    private val settings by lazy { AppSettings(this) }
     private lateinit var helpPage: HelpPage
     private lateinit var layoutPage: LayoutPage
     private val files = LayoutFiles(this)
@@ -84,25 +89,48 @@ class MainActivity : Activity() {
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
-        val look = Look.of(base)
-        if (look == Look.SYSTEM) return
+        val theme = Theme.of(base)
+        if (theme == Theme.SYSTEM) return
         applyOverrideConfiguration(Configuration().apply {
             fontScale = 0f // Not set, so it stays the user's.
-            uiMode = if (look == Look.DARK) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+            uiMode = if (theme == Theme.DARK) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
         })
     }
 
     private fun isDark() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
-    /** When Android's theme changes, this only follows here, as starting over disconnects for a moment. */
-    override fun onRestart() {
-        super.onRestart()
-        if (isDark() != wasDark) main.post(::recreate)
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        followTheme()
+    }
+
+    private val themeRunnable = Runnable { followTheme() }
+
+    /** Android became dark or light. Only what's seen is made again, as starting over would disconnect for a moment. */
+    private fun followTheme() {
+        main.removeCallbacks(themeRunnable)
+        if (isDark() == wasDark) return
+        // Or what the player holds would be let go of.
+        if (isPlaying && !pad.isIdle) {
+            main.postDelayed(themeRunnable, THEME_MS)
+            return
+        }
+        wasDark = isDark()
+        window.setBackgroundDrawable(ColorDrawable(getColor(R.color.background)))
+        pad.releaseAll()
+        macroView.letGo()
+        val (oldEditor, oldMacro) = editor to macroView
+        build()
+        editor.take(oldEditor)
+        macroView.take(oldMacro)
+        showGuide()
+        showStatus()
+        hideSystemBars()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        applySettings()
         // Also draws next to the camera, which would stay black before Android 15. The controls keep away from it by themselves.
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode =
@@ -127,7 +155,7 @@ class MainActivity : Activity() {
             onRumble = { large, small -> if (isPlaying && hasWindowFocus()) app.vibrate.hear(large, small) }
         }
         connectionPage = ConnectionPage(this, app, connections, screen)
-        settingsPage = SettingsPage(this, ::open, ::recreate)
+        settingsPage = SettingsPage(this, settingsHost)
         helpPage = HelpPage(this, ::open, ::openGuide).apply { topic = savedInstanceState?.getString(TOPIC) }
         path = MenuPath(savedInstanceState?.getString(MENU).orEmpty())
         // Bluetooth that was set up connects by itself, and the guide would only get in its way.
@@ -135,10 +163,20 @@ class MainActivity : Activity() {
         if (saved != null || app.isFirstStart && !gamepad.isRemembered) guide = StartGuide(this, app, connections, connectionPage, saved, onChange = ::showGuide)
         else app.isFirstStart = false
         profiles = app.profiles
-        layoutPage = LayoutPage(this, profiles, app.macros, layoutScreen)
+        layoutPage = LayoutPage(this, profiles, app.macros, app.backups, layoutScreen)
         layoutPage.shown = savedInstanceState?.getString(LAYOUT).orEmpty()
-        editor = EditorView(this, editorScreen)
         macrosPage = MacrosPage(this, app.macros, ::openMacro)
+        build()
+        savedInstanceState?.getString(EDITING)?.let(::edit)
+        savedInstanceState?.getString(MACRO)?.let(::openMacro)
+        showMenu()
+        if (guide == null && modes.mode.isBluetooth && !connections.hasPermission()) requestPermissions(Connections.BLUETOOTH_PERMISSIONS, REQUEST_PERMISSION)
+    }
+
+    /** Everything that's seen, in the colours of now. */
+    private fun build() {
+        val app = application as PadoruApp
+        editor = EditorView(this, editorScreen)
         macroView = MacroView(this, app.macros, macroScreen)
         pad = PadView(this, profiles.current, connections::send).apply {
             onMacro = ::showMacro
@@ -151,6 +189,10 @@ class MainActivity : Activity() {
         status = StatusView(this).apply {
             lights.setOnClickListener { open(Page.CONNECTION) }
             words.setOnClickListener { onWordsTapped() }
+            // Also where the words would be, as a dot is too small for a finger. Screen readers only need the lights.
+            setOnClickListener { open(Page.CONNECTION) }
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeLights() }
             setOnApplyWindowInsetsListener { _, insets ->
                 placeLights()
@@ -177,21 +219,42 @@ class MainActivity : Activity() {
                 addView(menu)
             },
         )
-        savedInstanceState?.getString(EDITING)?.let(::edit)
-        savedInstanceState?.getString(MACRO)?.let(::openMacro)
-        showMenu()
-        if (guide == null && modes.mode.isBluetooth && !connections.hasPermission()) requestPermissions(Connections.BLUETOOTH_PERMISSIONS, REQUEST_PERMISSION)
     }
 
     override fun onStart() {
         super.onStart()
+        (application as PadoruApp).backups.onChange = ::showMenu
         connections.start()
+        followTheme()
         showGuide()
     }
 
     override fun onResume() {
         super.onResume()
         connections.mayLeave(false)
+        // It may only just have been allowed.
+        Quiet.set(this, settings.isQuiet)
+        if (path.page == Page.SETTINGS) showMenu()
+    }
+
+    private val settingsHost = object : SettingsPage.Host {
+        override fun open(page: Page) = this@MainActivity.open(page)
+        override fun showTheme() = recreate()
+        override fun openQuietSettings() = screen.openSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), Settings.ACTION_SETTINGS)
+        override fun applySettings() {
+            this@MainActivity.applySettings()
+            Quiet.set(this@MainActivity, settings.isQuiet)
+            showMenu()
+        }
+    }
+
+    private fun applySettings() {
+        if (settings.staysOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        requestedOrientation = when (settings.side) {
+            null -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            Surface.ROTATION_180, Surface.ROTATION_270 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
     }
 
     override fun onPause() {
@@ -203,8 +266,11 @@ class MainActivity : Activity() {
         main.removeCallbacks(menuRunnable)
         main.removeCallbacks(guideRunnable)
         main.removeCallbacks(barsRunnable)
+        main.removeCallbacks(themeRunnable)
         connections.stop()
+        (application as PadoruApp).backups.onChange = null
         stopRumble()
+        Quiet.set(this, false)
         super.onStop()
     }
 
@@ -240,12 +306,22 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_PICTURE || requestCode == REQUEST_FONT) return onPicture(data?.data)
         if (requestCode == REQUEST_IMPORT || requestCode == REQUEST_EXPORT) return onFileChosen(requestCode, data?.data ?: return)
         // Both the "turn on" and "make visible" prompts can switch Bluetooth on.
         connections.startBluetooth()
         // The guide already shows what to do next, and still has the button after a no.
         if (requestCode == REQUEST_DISCOVERABLE && guide == null) connectionPage.answeredVisible(resultCode)
         showMenu()
+    }
+
+    /** What to do with the picture or the font that the user is choosing. Gone if Android closed the app meanwhile, and then they choose again. */
+    private var forPicture: ((Uri) -> Unit)? = null
+
+    private fun onPicture(chosen: Uri?) {
+        val then = forPicture
+        forPicture = null
+        if (chosen != null) then?.invoke(chosen)
     }
 
     private fun onFileChosen(requestCode: Int, file: Uri) {
@@ -354,6 +430,30 @@ class MainActivity : Activity() {
             close()
         }
 
+        override fun choosePicture(isLarge: Boolean, onStart: () -> Unit, onDone: (String?) -> Unit): Boolean {
+            forPicture = { chosen ->
+                onStart()
+                (application as PadoruApp).pictures.choose(chosen, isLarge) {
+                    if (isDestroyed) return@choose
+                    onDone(it)
+                    if (editor.isOpen) editor.refresh() // It may be another one by now, if the app became dark or light meanwhile.
+                }
+            }
+            return files.askPicture(REQUEST_PICTURE)
+        }
+
+        override fun chooseFont(onStart: () -> Unit, onDone: (Font?, Int) -> Unit): Boolean {
+            forPicture = { chosen ->
+                onStart()
+                (application as PadoruApp).fonts.choose(chosen) { font, problem ->
+                    if (isDestroyed) return@choose
+                    onDone(font, problem)
+                    if (editor.isOpen) editor.refresh()
+                }
+            }
+            return files.askWhich(REQUEST_FONT)
+        }
+
         private fun close() {
             editor.close()
             pad.profile = profiles.current
@@ -446,7 +546,7 @@ class MainActivity : Activity() {
     }
 
     private fun rowsOf(page: Page) = when (page) {
-        Page.LAYOUT, Page.PROFILE, Page.NEW, Page.IMPORT, Page.RENAME, Page.DELETE -> layoutPage.rows(page)
+        Page.LAYOUT, Page.PROFILE, Page.NEW, Page.IMPORT, Page.RENAME, Page.DELETE, Page.BACKUP, Page.BACKUPS -> layoutPage.rows(page)
         Page.MACROS -> macrosPage.rows()
         Page.SETTINGS -> settingsPage.rows()
         Page.THEME -> settingsPage.themes()
@@ -571,6 +671,7 @@ class MainActivity : Activity() {
         const val MACRO = "macro"
         const val LAYOUT = "layout"
         const val GUIDE_MS = 250L
+        const val THEME_MS = 250L
 
         /** As long as Android shows them itself while playing. */
         const val BARS_MS = 3000L
@@ -582,5 +683,7 @@ class MainActivity : Activity() {
         const val REQUEST_DISCOVERABLE = 3
         const val REQUEST_IMPORT = 4
         const val REQUEST_EXPORT = 5
+        const val REQUEST_PICTURE = 6
+        const val REQUEST_FONT = 7
     }
 }

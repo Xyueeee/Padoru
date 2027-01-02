@@ -20,13 +20,17 @@ import com.padoru.core.Feedback
 import com.padoru.core.GamepadState
 import com.padoru.core.GamepadTransport
 import com.padoru.core.ModeSync
+import com.padoru.core.Parts
 import com.padoru.core.PressTimes
 import com.padoru.core.ReportPacer
+import com.padoru.core.Transfer
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -186,6 +190,7 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
         worker.post {
             latest = state
             presses.held(state, touchedMs)
+            if (state != GamepadState()) playedMs = now()
             flush()
         }
     }
@@ -210,6 +215,85 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
             inCharge = pcId
             sayMode()
         }
+    }
+
+    /** Whether the cable can bring backups now. Only in accessory mode, as MIDI is too slow. */
+    @Volatile
+    var canCarry = false
+        private set
+
+    /** A question for the PC that's on its way. */
+    private class Carried(question: ByteArray, val onSent: (Float) -> Unit) {
+        val parts = Parts(question)
+        val answer = CompletableFuture<ByteArray>()
+        var isReady = false
+        var sent = 0
+        var heardMs = 0L
+        var joiner: Parts.Joiner? = null
+    }
+
+    // Only touched on the worker thread.
+    private var carried: Carried? = null
+    private var playedMs = -CALM_MS
+
+    /** Asks the PC and returns its answer. Waits for that, so not for the main thread. See [CableProtocol]. */
+    fun carry(question: ByteArray, onSent: (Float) -> Unit): ByteArray {
+        val new = Carried(question, onSent)
+        worker.post {
+            carried = new
+            new.heardMs = now()
+            write(CableProtocol.start(new.parts.start))
+            carryOn()
+        }
+        try {
+            return new.answer.get()
+        } catch (e: ExecutionException) {
+            throw e.cause as? IOException ?: IOException(e)
+        }
+    }
+
+    private val carryRunnable = Runnable { carryOn() }
+
+    /** One piece at a time, and none while someone plays, so that no press waits for it. */
+    private fun carryOn() {
+        worker.removeCallbacks(carryRunnable)
+        val now = now()
+        if (latest != GamepadState()) playedMs = now
+        val carried = carried ?: return
+        if (!canCarry) return endCarried(BackupLink.Problem.LOST)
+        if (now - playedMs < CALM_MS) carried.heardMs = now
+        else if (now - carried.heardMs > (if (carried.isReady) Transfer.SILENT_MS.toLong() else READY_MS)) {
+            return endCarried(if (carried.isReady) BackupLink.Problem.LOST else BackupLink.Problem.NO_ANSWER)
+        } else if (carried.isReady && carried.sent < carried.parts.count && unsent.get() == 0) {
+            write(CableProtocol.part(carried.parts.part(carried.sent++))) // Once it's out, this gets called again.
+            carried.heardMs = now
+            carried.onSent(carried.sent.toFloat() / carried.parts.count)
+        }
+        worker.postDelayed(carryRunnable, CARRY_MS)
+    }
+
+    private fun endCarried(why: BackupLink.Problem) {
+        carried?.answer?.completeExceptionally(BackupLink.Failed(why))
+        carried = null
+    }
+
+    /** Returns whether this was part of a backup. */
+    private fun hearCarried(message: ByteArray, size: Int): Boolean {
+        val start = CableProtocol.start(message, size)
+        val part = CableProtocol.part(message, size)
+        val isReady = CableProtocol.isReady(message, size)
+        if (start == null && part == null && !isReady) return false
+        val carried = carried ?: return true
+        carried.heardMs = now()
+        if (isReady) carried.isReady = true
+        if (start != null) carried.joiner = Parts.Joiner(start)
+        val whole = part?.let { carried.joiner?.add(it) }
+        if (whole != null) {
+            this.carried = null
+            carried.answer.complete(whole)
+        } else if (carried.joiner?.isBroken == true) endCarried(BackupLink.Problem.LOST)
+        else if (isReady) carryOn()
+        return true
     }
 
     private fun sayMode() {
@@ -317,6 +401,7 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
     }
 
     private fun understand(message: ByteArray, size: Int) {
+        if (hearCarried(message, size)) return
         CableProtocol.question(message, size)?.let { write(CableProtocol.answer(it, presses.said())) }
         if (CableProtocol.isLeaving(message, size)) report(null)
         CableProtocol.pc(message, size)?.let { heard(it.pcId, it.name) }
@@ -393,13 +478,17 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
                 Log.d(TAG, "usb send failed", e) // Unplugged, which ends the receiving thread too.
             }
             unsent.decrementAndGet()
-            worker.post(::flush)
+            worker.post {
+                flush()
+                carryOn()
+            }
         }
     }
 
     private fun report(pc: String?) {
         if (name == pc) return
         name = pc
+        canCarry = pc != null && !isOverMidi
         Log.i(TAG, (if (isOverMidi) "midi " else "usb ") + if (pc == null) "lost" else "connected")
         val isMidi = isOverMidi
         val pcId = if (pc == null) null else id
@@ -425,6 +514,11 @@ class UsbGamepad(context: Context, private val modes: ModeSync, private val phon
         const val LOOK_MS = 500L
         const val ASK_MS = 1_500L
         const val HELLO_MS = 2_000L
+        const val READY_MS = 3_000L
+        const val CARRY_MS = 50L
+
+        /** After the last press, before a backup goes on. */
+        const val CALM_MS = 1_000L
         const val NEW_MS = 3_000L
         const val SETTLE_MS = 2_000L
         const val NEXT_MS = 60_000L

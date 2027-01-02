@@ -3,6 +3,8 @@ package com.padoru.core
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
+import java.util.Base64
 
 /**
  * A layout as a file of its own, to keep it or to use it on another phone, with the macros that it starts. It can come from
@@ -11,7 +13,8 @@ import org.json.JSONObject
 object LayoutFile {
     sealed interface Result
 
-    data class Content(val layout: Profile, val macros: List<Macro>) : Result {
+    /** @property pictures By id. One that isn't there, or isn't what it says it is, is only missing. The same for [fonts]. */
+    data class Content(val layout: Profile, val macros: List<Macro>, val pictures: Map<String, ByteArray> = emptyMap(), val fonts: Map<String, ByteArray> = emptyMap()) : Result {
         /** @param ids What the macros are called on this phone, by their id in the file. See [Macros.adopt]. */
         fun layoutWith(ids: Map<String, String>) = layout.copy(starts = layout.starts.map { it.copy(macro = ids[it.macro] ?: it.macro) })
 
@@ -22,9 +25,9 @@ object LayoutFile {
     enum class Problem : Result { TOO_LARGE, NEWER, UNKNOWN }
 
     /** Far more than any layout needs, and no problem for an old phone. */
-    const val MOST_BYTES = 5 * 1024 * 1024
+    const val MOST_BYTES = 40 * 1024 * 1024
     private const val KIND = "Padoru layout"
-    private const val VERSION = 1
+    private const val VERSION = 2
 
     /**
      * How every file starts, also those of later versions, whatever comes behind it. Then this one can say "update Padoru", even if it
@@ -35,11 +38,34 @@ object LayoutFile {
 
     fun nameOf(layout: Profile) = layout.name.map { if (it in "\\/:*?\"<>|" || it.isISOControl()) '_' else it }.joinToString("").trim('.', ' ').ifEmpty { "Layout" } + ".padoru"
 
-    /** @param macros All of the user's, by id. */
-    fun write(layout: Profile, macros: Map<String, Macro>): String {
+    /**
+     * Throws [TooLarge] if its pictures and fonts are more than [read] takes.
+     *
+     * @param macros All of the user's, by id.
+     * @param pictureOf Gets the file of a picture, or null if it's gone.
+     * @param fontOf The same for the file of a font.
+     * @param previews What it looks like in "Dark" and in "Light", as pictures. Only for the PC app to show, so [read] leaves them out.
+     */
+    fun write(layout: Profile, macros: Map<String, Macro>, previews: Map<String, ByteArray> = emptyMap(), fontOf: (String) -> ByteArray? = { null }, pictureOf: (String) -> ByteArray? = { null }): String {
+        var left = MOST_BYTES
+        // Before they're put together, as an old phone could run out of memory.
+        fun fitting(fileOf: (String) -> ByteArray?): (String) -> ByteArray? = { id -> fileOf(id)?.also { left -= it.size / 3 * 4; if (left < 0) throw TooLarge() } }
         val own = layout.starts.map { it.macro }.distinct().mapNotNull(macros::get)
-        return "$START$VERSION,\"layout\":${ProfileFile.write(layout)},\"macros\":${own.joinToString(",", "[", "]", transform = MacroFile::write)}}"
+        return "$START${ProfileFile.versionOf(layout)},\"layout\":${ProfileFile.write(layout)},\"macros\":${own.joinToString(",", "[", "]", transform = MacroFile::write)}${previews.entries.joinToString("") { (name, file) -> ",\"preview$name\":${text(file)}" }}${files("pictures", layout.pictures, fitting(pictureOf))}${files("fonts", layout.fonts, fitting(fontOf))}}"
     }
+
+    /** What [write] made, as it's saved. Throws [TooLarge] if [read] would refuse it. */
+    fun bytesOf(text: String): ByteArray = text.toByteArray().also { if (it.size > MOST_BYTES) throw TooLarge() }
+
+    class TooLarge : IOException("too large")
+
+    /** Without any, the file is as small as it always was. */
+    private fun files(name: String, ids: Set<String>, fileOf: (String) -> ByteArray?): String {
+        val all = ids.mapNotNull { id -> fileOf(id)?.let { "\"$id\":${text(it)}" } }
+        return if (all.isEmpty()) "" else all.joinToString(",", ",\"$name\":{", "}")
+    }
+
+    private fun text(file: ByteArray) = "\"${Base64.getEncoder().encodeToString(file)}\""
 
     fun read(bytes: ByteArray): Result =
         if (isLater(bytes)) Problem.NEWER
@@ -47,7 +73,7 @@ object LayoutFile {
         else try {
             val from = JSONObject(String(bytes))
             require(from.getString("kind") == KIND)
-            if (isNewer(from, VERSION)) Problem.NEWER else content(from.getJSONObject("layout"), from.getJSONArray("macros"))
+            if (isNewer(from, VERSION)) Problem.NEWER else content(from.getJSONObject("layout"), from.getJSONArray("macros"), from.optJSONObject("pictures"), from.optJSONObject("fonts"))
         } catch (_: JSONException) {
             Problem.UNKNOWN
         } catch (_: IllegalArgumentException) {
@@ -58,7 +84,7 @@ object LayoutFile {
             Problem.TOO_LARGE
         }
 
-    private fun content(layout: JSONObject, all: JSONArray): Result {
+    private fun content(layout: JSONObject, all: JSONArray, pictures: JSONObject?, fonts: JSONObject?): Result {
         require(all.length() <= Macros.MOST)
         val macros = List(all.length()) { all.getJSONObject(it) }
         if (isNewer(layout, ProfileFile.VERSION) || macros.any { isNewer(it, MacroFile.VERSION) }) return Problem.NEWER
@@ -67,7 +93,15 @@ object LayoutFile {
         require(ids.size == own.size)
         val profile = requireNotNull(ProfileFile.read(layout.toString()))
         // One that isn't in the file could be a different one on this phone.
-        return Content(profile.copy(name = plain(profile.name, "Layout"), starts = profile.starts.filter { it.macro in ids }), own)
+        return Content(profile.copy(name = plain(profile.name, "Layout"), starts = profile.starts.filter { it.macro in ids }), own, filesIn(pictures, profile.pictures, Picture.MOST_BYTES), filesIn(fonts, profile.fonts, Font.MOST_BYTES))
+    }
+
+    private fun filesIn(all: JSONObject?, ids: Set<String>, most: Int) = ids.mapNotNull { id -> fileIn(all, id, most)?.let { id to it } }.toMap()
+
+    private fun fileIn(all: JSONObject?, id: String, most: Int): ByteArray? {
+        val text = all?.optString(id, "").orEmpty()
+        if (text.isEmpty() || text.length > most * 2) return null
+        return try { Base64.getDecoder().decode(text).takeIf { it.size <= most && Picture.idOf(it) == id } } catch (_: IllegalArgumentException) { null }
     }
 
     private fun isLater(bytes: ByteArray) =

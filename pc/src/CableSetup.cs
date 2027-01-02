@@ -56,7 +56,7 @@ namespace Padoru
         public static string NameOf(ConnectionMode mode)
         {
             return mode == ConnectionMode.Automatic ? "Automatic"
-                : ModeSync.IsWireless(mode) ? "Wireless, " + WirelessNames[mode - ConnectionMode.WiFi] : "Wired, " + WiredNames[mode - ConnectionMode.WinUsb];
+                : ModeSync.IsWireless(mode) ? "Wireless, " + WirelessNames[mode - ConnectionMode.WiFi] : "Cable, " + WiredNames[mode - ConnectionMode.WinUsb];
         }
 
         /// <summary>Whether something was chosen here for a phone that should have heard about it by now, but didn't.</summary>

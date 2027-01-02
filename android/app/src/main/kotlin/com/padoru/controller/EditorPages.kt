@@ -10,6 +10,8 @@ import com.padoru.core.Edge
 import com.padoru.core.Editor
 import com.padoru.core.ExtraKey
 import com.padoru.core.GamepadState
+import com.padoru.core.Font
+import com.padoru.core.LightsStyle
 import com.padoru.core.Presets
 import com.padoru.core.Member
 import com.padoru.core.Profile
@@ -38,16 +40,32 @@ class EditorPages(private val context: Context, private val host: Host) {
 
         /** Changes something, as one step. */
         fun use(what: (Editor) -> Unit)
+
+        /** The same while a slider is moved, until [use] ends it. */
+        fun slide(what: (Editor) -> Unit)
         fun save(name: String)
         fun leave()
+
+        /**
+         * Lets the user choose a picture, and then calls [onDone] with its id, or with null if it can't be opened. Neither that nor
+         * [onStart] is called if they don't choose one. Returns false if this phone can't ask.
+         */
+        fun choosePicture(isLarge: Boolean, onStart: () -> Unit, onDone: (String?) -> Unit): Boolean
+
+        /** The same for a font. If it can't be used, [onDone] gets what to say about it. */
+        fun chooseFont(onStart: () -> Unit, onDone: (Font?, Int) -> Unit): Boolean
     }
 
     /** @property from Where back leads to. Null for the editor. */
-    private enum class Kind(val from: Kind? = null) {
+    enum class Kind(val from: Kind? = null) {
         OPTIONS, WORKS_AS(OPTIONS), TRIGGER(OPTIONS), LINEAR(TRIGGER), TURBO(OPTIONS), FEEDBACK(OPTIONS), RENAME(OPTIONS),
         LAYOUT_TURBO(OPTIONS), VIBRATION(OPTIONS), LAYOUT_FEEDBACK(VIBRATION), RUMBLE(VIBRATION), SAVE_GROUP(OPTIONS),
         MACROS(OPTIONS), COMBINATION(MACROS), START(MACROS),
-        ADD, ADD_BUTTON(ADD), ADD_EXTRA(ADD_BUTTON), ADD_GROUP(ADD), ADD_OWN(ADD), RENAME_OWN(ADD_OWN), DELETE_OWN(ADD_OWN), NAME, LEAVE
+        LOOK(OPTIONS), LETTERS(LOOK), LETTER_COLOR(LOOK), FILL(LOOK), OUTLINE(LOOK), ANY_LETTER_COLOR(LETTER_COLOR), ANY_FILL(FILL), ANY_OUTLINE(OUTLINE),
+        TEXT(LETTERS), FONT(LETTERS), DELETE_FONT(FONT), PICTURE(FILL), GROUND(LOOK), ANY_GROUND(GROUND), GROUND_PICTURE(GROUND), SHAPE(LOOK),
+        BASE(LOOK), ANY_BASE(BASE), BASE_PICTURE(BASE), BASE_REST(BASE_PICTURE), ANY_BASE_REST(BASE_REST), PRESSED(LOOK), ANY_PRESSED(PRESSED),
+        REST(PICTURE), ANY_REST(REST), GROUND_REST(GROUND_PICTURE), ANY_GROUND_REST(GROUND_REST),
+        ADD, ADD_BUTTON(ADD), ADD_EXTRA(ADD_BUTTON), ADD_ONE(ADD_BUTTON), ADD_GROUP(ADD), ADD_OWN(ADD), RENAME_OWN(ADD_OWN), DELETE_OWN(ADD_OWN), NAME, LEAVE
     }
 
     private var kind: Kind? = null
@@ -55,6 +73,7 @@ class EditorPages(private val context: Context, private val host: Host) {
     private val vibrate = app.vibrate
     private val groups = app.groups
     private val macros = app.macros
+    private val look = LookPage(context, host, this)
 
     /** What's chosen on the pages with what can be added: actions, or the id of one of [groups]. Each shows its first one if it hasn't got this. */
     private var adding: Any? = null
@@ -86,8 +105,8 @@ class EditorPages(private val context: Context, private val host: Host) {
     }
 
     /** With the keyboard open, as that's all there is to do. */
-    private fun ask(kind: Kind, what: Int, onDone: () -> Unit, start: EditText.() -> Unit) {
-        val field = nameField(context, what, {}, onDone).apply(start)
+    fun ask(kind: Kind, what: Int, onDone: () -> Unit, onChange: (String) -> Unit = {}, start: EditText.() -> Unit) {
+        val field = nameField(context, what, onChange, onDone).apply(start)
         name = field
         open(kind)
         field.post {
@@ -133,10 +152,12 @@ class EditorPages(private val context: Context, private val host: Host) {
 
     fun back() {
         // A selected extra key has its macro in its own options.
-        val from = if (kind == Kind.START && host.editor?.extraStart != null) Kind.OPTIONS else kind?.from ?: return close()
+        val from = if (kind == Kind.START && host.editor?.extraStart != null) Kind.OPTIONS else if (kind == Kind.ADD_ONE) look.newFrom else kind?.from ?: return close()
         hideKeyboard()
         name = null
-        open(from)
+        if (kind == Kind.TEXT) look.typed()
+        // A new button has all of its look on one page.
+        open(if (look.isTrying && from == Kind.LOOK) Kind.ADD_ONE else from)
     }
 
     fun close() {
@@ -146,7 +167,20 @@ class EditorPages(private val context: Context, private val host: Host) {
         view.close()
     }
 
-    private fun open(new: Kind) {
+    fun isAt(page: Kind) = kind == page
+
+    /** Goes on where [old] was, in other colours. What's being typed is lost, so that goes back to where it was opened. */
+    fun take(old: EditorPages) {
+        kind = if (old.name == null) old.kind else old.kind?.from
+        adding = old.adding
+        starting = old.starting
+        combined = old.combined
+        savedAs = old.savedAs
+        look.take(old.look)
+    }
+
+    fun open(new: Kind) {
+        look.opening(new)
         kind = new
         savedAs = null
         update()
@@ -159,24 +193,28 @@ class EditorPages(private val context: Context, private val host: Host) {
         val side = when (kind ?: return) {
             Kind.OPTIONS -> if (editor.areLightsSelected) status(editor) else Side(titleOf(editor), options(editor), editor.preview, actions = actions(editor), status = statusIn(editor))
             Kind.WORKS_AS -> Side(text(R.string.works_as), steering(editor), editor.preview, status = statusIn(editor))
-            Kind.TRIGGER -> Side(text(R.string.trigger_type), triggerTypes(editor), editor.preview, status = statusIn(editor), isTrial = true)
-            Kind.LINEAR -> Side(text(R.string.linear), directions(editor), editor.preview, status = statusIn(editor), isTrial = true)
-            Kind.TURBO -> Side(text(R.string.turbo), turbos(editor), editor.preview, status = statusIn(editor), isTrial = true, numbers = if (editor.turboNow.size > 1) editor.numbers else emptyList())
-            Kind.LAYOUT_TURBO -> Side(text(R.string.turbo), layoutTurbo(profile), profile)
-            Kind.FEEDBACK -> Side(text(R.string.feedback), feedback(editor), editor.preview, status = statusIn(editor), isTrial = true,
+            Kind.TRIGGER -> Side(text(R.string.trigger_type), triggerTypes(editor), editor.preview, status = statusIn(editor))
+            Kind.LINEAR -> Side(text(R.string.linear), directions(editor), editor.preview, status = statusIn(editor))
+            Kind.TURBO -> Side(text(R.string.turbo), turbos(editor), editor.preview, status = statusIn(editor), numbers = if (editor.turboNow.size > 1) editor.numbers else emptyList())
+            Kind.LAYOUT_TURBO -> Side(text(R.string.turbo), layoutTurbo(editor), profile)
+            Kind.FEEDBACK -> Side(text(R.string.feedback), feedback(editor), editor.preview, status = statusIn(editor),
                 numbers = if (listOf(editor.pressNow, editor.endNow, editor.feelsTurboNow).any { it.size > 1 }) editor.numbers else emptyList())
             Kind.VIBRATION -> Side(text(R.string.vibration), layoutVibration(profile), profile)
-            Kind.LAYOUT_FEEDBACK -> Side(text(R.string.feedback), layoutFeedback(profile.press), profile, isTrial = true)
+            Kind.LAYOUT_FEEDBACK -> Side(text(R.string.feedback), layoutFeedback(profile.press), profile)
             Kind.RUMBLE -> Side(text(R.string.rumble), rumbles(profile.rumble), profile)
-            Kind.MACROS -> Side(text(R.string.macros), starts(profile), profile, isTrial = true)
+            Kind.ADD_ONE, Kind.SHAPE, Kind.LOOK, Kind.LETTERS, Kind.LETTER_COLOR, Kind.FILL, Kind.OUTLINE, Kind.ANY_LETTER_COLOR, Kind.ANY_FILL, Kind.ANY_OUTLINE,
+            Kind.BASE, Kind.ANY_BASE, Kind.BASE_PICTURE, Kind.BASE_REST, Kind.ANY_BASE_REST, Kind.PRESSED, Kind.ANY_PRESSED,
+            Kind.TEXT, Kind.FONT, Kind.DELETE_FONT, Kind.PICTURE, Kind.GROUND, Kind.ANY_GROUND, Kind.GROUND_PICTURE,
+            Kind.REST, Kind.ANY_REST, Kind.GROUND_REST, Kind.ANY_GROUND_REST -> look.side(kind!!, editor, name)
+            Kind.MACROS -> Side(text(R.string.macros), starts(profile), profile)
             Kind.COMBINATION -> Side(text(R.string.combination), combination(profile), profile, actions = listOf(useCombination(profile)), marked = Touched(combined.fold(GamepadState()) { state, it -> state.with(it) }))
             Kind.START -> start(editor) ?: return open(Kind.MACROS)
             Kind.RENAME -> Side(text(nameOf(editor)), listOf(Row("rename", text(R.string.save_name), icon = R.drawable.ic_check).onTap(::rename)), editor.preview, name, status = statusIn(editor))
             Kind.SAVE_GROUP -> Side(text(R.string.save_group), listOf(Row("save", text(R.string.save_group), icon = R.drawable.ic_save).onTap(::saveGroup)), editor.preview, name, status = Shown.NOT)
             Kind.ADD -> if (editor.canAdd) Side(text(R.string.add_title), addable(), profile) else Side(text(R.string.add_title), full(), profile)
-            Kind.ADD_BUTTON -> actionsPage(R.string.add_buttons, BUTTONS, editor, listOf(Row("extra", text(R.string.extra_keys), text(R.string.add_extra), end = End.ARROW).onTap { open(Kind.ADD_EXTRA) }))
-            Kind.ADD_EXTRA -> actionsPage(R.string.extra_keys, EXTRAS, editor)
-            Kind.ADD_GROUP -> actionsPage(R.string.add_groups, Presets.GROUPS, editor)
+            Kind.ADD_BUTTON -> buttonsPage(R.string.add_buttons, BUTTONS, editor, listOf(Row("extra", text(R.string.extra_keys), text(R.string.add_extra), end = End.ARROW).onTap { open(Kind.ADD_EXTRA) }))
+            Kind.ADD_EXTRA -> buttonsPage(R.string.extra_keys, EXTRAS, editor)
+            Kind.ADD_GROUP -> groupsPage(editor)
             Kind.ADD_OWN -> ownGroups(editor)
             Kind.RENAME_OWN -> ownGroup()?.let { group -> Side(text(R.string.group_name), listOf(Row("rename", text(R.string.save_name), icon = R.drawable.ic_check).onTap { renameOwn(group) }), editor.previewOf(group), name, status = Shown.NOT) } ?: return
             Kind.DELETE_OWN -> ownGroup()?.let { group -> Side(text(R.string.delete_group), deleteOwn(group), editor.previewOf(group), status = Shown.NOT) } ?: return
@@ -187,7 +225,7 @@ class EditorPages(private val context: Context, private val host: Host) {
     }
 
     /** Only what's selected is in the preview, so that nothing covers it. */
-    private fun statusIn(editor: Editor) = if (editor.selected.isEmpty() || editor.isAllSelected) Shown.IN_PLACE else Shown.NOT
+    fun statusIn(editor: Editor) = if (editor.selected.isEmpty() || editor.isAllSelected) Shown.IN_PLACE else Shown.NOT
 
     private fun titleOf(editor: Editor): String {
         val count = editor.selected.size
@@ -210,7 +248,7 @@ class EditorPages(private val context: Context, private val host: Host) {
         )
     }
 
-    private fun topic(name: Int, now: String?, icon: Int, open: () -> Unit) = Row(name, text(name), now, icon, end = End.ARROW).onTap(open)
+    fun topic(name: Int, now: String?, icon: Int, open: () -> Unit) = Row(name, text(name), now, icon, end = End.ARROW).onTap(open)
 
     /** What can be off is a switch, and its choices are only below it while it's on. */
     private fun switch(name: Int, isOn: Boolean, detail: String? = null, icon: Int? = null, change: (Editor) -> Unit) =
@@ -218,19 +256,24 @@ class EditorPages(private val context: Context, private val host: Host) {
 
     private fun options(editor: Editor): List<Row> {
         fun does(name: Int, icon: Int, what: (Editor) -> Unit) = Row(name, text(name), icon = icon).onTap { host.use(what) }
-        if (editor.selected.isEmpty()) return listOfNotNull(
+        if (editor.selected.isEmpty()) return listOf(
             topic(R.string.layout_name, editor.profile.name, R.drawable.ic_rename, ::askNewName),
-            if (editor.controls.isEmpty()) null else does(R.string.select_all, R.drawable.ic_select_all) { it.selectAll() },
-            switch(R.string.snapping, editor.profile.snaps, text(R.string.snapping_detail), R.drawable.ic_snap) { it.snap(!editor.profile.snaps) },
+            lookTopic(editor),
+        ) + section(R.string.while_playing,
             topic(R.string.turbo, if (editor.profile.hasTurboButton) nameOf(editor.profile.turbo) else null, R.drawable.ic_turbo) { open(Kind.LAYOUT_TURBO) },
-            topic(R.string.macros, editor.profile.starts.joinToString { nameOf(it.by) }.ifEmpty { null }, R.drawable.ic_macro) { open(Kind.MACROS) },
+            topic(R.string.macros, activeIn(editor.profile), R.drawable.ic_macro) { open(Kind.MACROS) },
             if (vibrate.isThere) topic(R.string.vibration, null, R.drawable.ic_strength_medium) { open(Kind.VIBRATION) } else null,
+        ) + section(R.string.editing,
+            switch(R.string.snapping, editor.profile.snaps, text(R.string.snapping_detail), R.drawable.ic_snap) { it.snap(!editor.profile.snaps) },
+            if (editor.controls.isEmpty()) null else does(R.string.select_all, R.drawable.ic_select_all) { it.selectAll() },
             note("how", R.string.select_note),
         )
         return listOfNotNull(
             editor.extra?.let { topic(R.string.extra_name, it.name, R.drawable.ic_rename, ::askNewName) },
-            editor.extraStart?.let { by -> topic(R.string.macro, macroOf(editor.profile.startOf(by)), R.drawable.ic_macro) { openStart(by) } },
             editor.groupName?.let { topic(R.string.group_name, it, R.drawable.ic_rename, ::askNewName) },
+            lookTopic(editor),
+        ) + section(R.string.while_playing,
+            editor.extraStart?.let { by -> topic(R.string.macro, macroOf(editor.profile.startOf(by)), R.drawable.ic_macro) { openStart(by) } },
             editor.steering?.let { now ->
                 val isCross = now == Steering.CROSS
                 topic(R.string.works_as, text(if (isCross) R.string.as_dpad else R.string.as_joystick), if (isCross) R.drawable.ic_dpad else R.drawable.ic_joystick) { open(Kind.WORKS_AS) }
@@ -238,16 +281,28 @@ class EditorPages(private val context: Context, private val host: Host) {
             if (editor.isTrigger) editor.full.let { topic(R.string.trigger_type, if (it == null) text(R.string.tactile) else context.getString(R.string.linear_now, text(nameOf(it))), iconOf(it)) { open(Kind.TRIGGER) } } else null,
             if (editor.hasTurbo) topic(R.string.turbo, turboOf(editor), R.drawable.ic_turbo) { open(Kind.TURBO) } else null,
             if (vibrate.isThere && editor.hasPress) topic(R.string.feedback, feedbackOf(editor), iconFor(editor.pressNow.keys.first())) { open(Kind.FEEDBACK) } else null,
+        ) + section(R.string.group_title,
             if (editor.canGroup) does(R.string.group, R.drawable.ic_group) { it.group() } else null,
             if (editor.isOneGroup) saveGroupRow(editor) else null,
             if (editor.isOneGroup) does(R.string.ungroup, R.drawable.ic_ungroup) { it.ungroup() } else null,
-        ).ifEmpty { listOf(note("size", R.string.size_note)) }
+        )
     }
+
+    /** Nothing at all if none of it is there. */
+    private fun section(title: Int, vararg rows: Row?) = rows.filterNotNull().let { if (it.isEmpty()) it else listOf(header(title)) + it }
+
+    /** How many macros can be started, in one line however many there are. */
+    private fun activeIn(profile: Profile): String? {
+        val all = profile.starts.filter { macros.find(it.macro) != null }
+        return if (all.isEmpty()) null else all.count { it.isOn }.let { if (it == 0) text(R.string.macros_off) else context.getString(R.string.macros_active, it) }
+    }
+
+    private fun lookTopic(editor: Editor) = topic(R.string.style, look.styleNow(editor), R.drawable.ic_look) { open(Kind.LOOK) }
 
     private fun nameOf(by: Set<Action>) = context.nameOf(by, host.editor?.profile)
 
     /** What it starts, in one line. */
-    private fun macroOf(start: Start?) = macros.find(start?.macro)?.let { context.getString(R.string.two_values, it.name, text(nameOf(start!!.run)).lowercase()) } ?: text(R.string.no_macro)
+    private fun macroOf(start: Start?) = macros.find(start?.macro)?.let { context.getString(R.string.two_values, it.name, text(if (start!!.isOn) nameOf(start.run) else R.string.strength_off).lowercase()) } ?: text(R.string.no_macro)
 
     private fun nameOf(run: Run) = when (run) {
         Run.ONCE -> R.string.run_once
@@ -273,7 +328,8 @@ class EditorPages(private val context: Context, private val host: Host) {
             val missing = by - there
             return Row(by, nameOf(by), macroOf(profile.startOf(by)), status = if (missing.isEmpty()) null else context.getString(R.string.combination_missing, missing.joinToString { nameOf(it) }), end = End.ARROW).onTap { openStart(by) }
         }
-        return profile.extras.keys.map { row(setOf(Action.Extra(it))) } + profile.starts.filter { it.isCombination }.map { row(it.by) } +
+        val combinations = profile.starts.filter { it.isCombination }.map { row(it.by) }
+        return section(R.string.extra_keys, *profile.extras.keys.map { row(setOf(Action.Extra(it))) }.toTypedArray()) + section(R.string.combinations, *combinations.toTypedArray()) +
             Row("new", text(R.string.new_combination), text(R.string.new_combination_detail), R.drawable.ic_add, end = End.ARROW).onTap { openCombination(null) } +
             listOfNotNull(if (profile.extras.isEmpty()) note("keys", R.string.macros_no_keys) else null)
     }
@@ -308,30 +364,54 @@ class EditorPages(private val context: Context, private val host: Host) {
         val by = starting ?: return null
         val now = editor.profile.startOf(by)
         val isCombination = by.size > 1
-        val none = Row("none", text(R.string.no_macro), end = chosen(macros.find(now?.macro) == null)).onTap { host.use { it.startNot(by) } }
-        val all = macros.all.map { macro -> Row(macro.id, macro.name, lengthOf(context, macro), end = chosen(now?.macro == macro.id), isName = true).onTap { host.use { it.start(Start(by, macro.id, now?.run ?: Run.ONCE)) } } }
+        val macro = macros.find(now?.macro)
+        // Off keeps it all for later.
+        val isOn = macro != null && now!!.isOn
+        val switch = if (macro == null) null else switch(R.string.macro_on, isOn, if (isOn) null else context.getString(R.string.macro_kept, macroOf(now!!.copy(isOn = true)))) { it.start(now.copy(isOn = !isOn)) }
+        val all = macros.all.map { macro -> Row(macro.id, macro.name, lengthOf(context, macro), end = chosen(now?.macro == macro.id), isName = true).onTap { host.use { it.start(now?.copy(macro = macro.id) ?: Start(by, macro.id)) } } }
         fun way(run: Run, detail: Int) = Row(run, text(nameOf(run)), text(detail), end = chosen(now?.run == run)).onTap { host.use { it.start(now!!.copy(run = run)) } }
+        fun moment(isTogether: Boolean, name: Int, detail: Int) = Row("together $isTogether", text(name), text(detail), end = chosen(now?.isTogether == isTogether)).onTap { host.use { it.start(now!!.copy(isTogether = isTogether)) } }
         val rows = listOf(
-            if (isCombination) listOf(topic(R.string.combination_buttons, nameOf(by), R.drawable.ic_buttons) { openCombination(by) }) else emptyList(),
-            if (all.isEmpty()) listOf(Row("nothing", text(R.string.macros_none), isNote = true, isText = true)) else listOf(note("which", R.string.macro_which), none) + all,
-            if (macros.find(now?.macro) == null) emptyList() else listOf(
-                note("how", R.string.macro_how), way(Run.ONCE, R.string.run_once_detail), way(Run.WHILE_HELD, R.string.run_held_detail), way(Run.UNTIL_PRESSED_AGAIN, R.string.run_toggle_detail),
-                note("try", R.string.macro_try),
+            listOfNotNull(switch, if (isCombination) topic(R.string.combination_buttons, nameOf(by), R.drawable.ic_buttons) { openCombination(by) } else null),
+            if (macro != null && !isOn) emptyList() else if (all.isEmpty()) listOf(Row("nothing", text(R.string.macros_none), isNote = true, isText = true)) else listOf(header(R.string.macro_which)) + all,
+            if (!isOn) emptyList() else listOf(
+                header(R.string.macro_how), way(Run.ONCE, R.string.run_once_detail), way(Run.WHILE_HELD, R.string.run_held_detail), way(Run.UNTIL_PRESSED_AGAIN, R.string.run_toggle_detail),
             ),
-            if (isCombination) listOf(note("delay", R.string.combination_delay)) else emptyList(),
+            if (!isOn || !isCombination) emptyList() else listOf(
+                header(R.string.combination_when), moment(false, R.string.combination_held, R.string.combination_held_detail), moment(true, R.string.combination_together, R.string.combination_together_detail),
+            ),
+            listOfNotNull(if (isOn) note("try", R.string.macro_try) else null, if (isOn && isCombination) note("delay", R.string.combination_delay) else null),
         ).flatten()
         val delete = Row("delete", text(R.string.delete_combination), icon = R.drawable.ic_delete).onTap {
             host.use { it.startNot(by) }
             open(Kind.MACROS)
         }
         // All of the layout, as the macro can press anything in it.
-        return Side(nameOf(by), rows, editor.profile, actions = if (isCombination) listOf(delete) else emptyList(), isTrial = true)
+        return Side(nameOf(by), rows, editor.profile, actions = if (isCombination) listOf(delete) else emptyList())
     }
 
-    /** It's in every layout, so it's only moved. */
+    /** It's in every layout, so it's only moved, and drawn in another way. */
     private fun status(editor: Editor) = Side(
-        text(R.string.lights_title), listOf(note("lights", R.string.lights_note)), editor.profile.copy(items = emptyList()), status = Shown.ALONE,
+        text(R.string.lights_title), listOfNotNull(
+            switch(R.string.lights_player, editor.profile.showsPlayer, text(R.string.lights_player_detail), R.drawable.ic_layout) { it.showPlayer(!editor.profile.showsPlayer) },
+            when (editor.profile.lightsStyle) {
+                LightsStyle.USED -> note("about", R.string.lights_used_about)
+                LightsStyle.DOTS -> note("about", R.string.lights_dots_about)
+                LightsStyle.DOT, LightsStyle.LABEL -> note("about", R.string.lights_dot_about)
+                else -> null
+            },
+            note("lights", R.string.lights_note),
+        ), editor.profile.copy(items = emptyList()), lightsTiles(editor), status = Shown.ALONE,
     )
+
+    private val lightsTiles by lazy { TilesView(context, isForLights = true) }
+
+    private fun lightsTiles(editor: Editor) = lightsTiles.apply {
+        val now = editor.profile.lightsStyle
+        show(listOf(Tiles(null, LIGHTS.map { (style, name) ->
+            Tile(text(name), emptyList(), editor.profile.look, isChosen = style == now || style == LightsStyle.ICONS && now == LightsStyle.UPRIGHT, lights = style, hasNumber = editor.profile.showsPlayer).onTap { host.use { it.lightsStyle(style) } }
+        })))
+    }
 
     private fun steering(editor: Editor): List<Row> {
         val now = editor.steering ?: return emptyList()
@@ -377,14 +457,14 @@ class EditorPages(private val context: Context, private val host: Host) {
         val now = editor.full ?: return emptyList()
         fun way(key: Any, name: Int, icon: Int, isChosen: Boolean, full: Edge) = Row(key, text(name), icon = icon, end = chosen(isChosen)).onTap { host.use { it.pull(full) } }
         return listOf(
-            note("direction", R.string.linear_direction),
+            header(R.string.linear_direction),
             way("vertical", R.string.vertical, R.drawable.ic_vertical, now.isVertical, if (now.isVertical) now else now.turned),
             way("horizontal", R.string.horizontal, R.drawable.ic_horizontal, !now.isVertical, if (now.isVertical) now.turned else now),
-            note("full", R.string.linear_full),
+            header(R.string.linear_full),
         ) + Edge.entries.filter { it.isVertical == now.isVertical }.map { way(it, nameOf(it), iconOf(it), now == it, it) }
     }
 
-    private fun chosen(isChosen: Boolean) = if (isChosen) End.CHOSEN else End.NOT_CHOSEN
+    fun chosen(isChosen: Boolean) = if (isChosen) End.CHOSEN else End.NOT_CHOSEN
 
     /** How fast turbo is, or null for as fast as the layout says. */
     private fun nameOf(rate: Int?) = when (rate) {
@@ -409,16 +489,16 @@ class EditorPages(private val context: Context, private val host: Host) {
     }
 
     /** Like the switch they'd have if they didn't differ, but with who has what. Below it is what all of them can get. */
-    private fun <T> whoHas(title: Int, now: Map<T, List<Member>>, name: (T) -> String) = listOf(
+    fun <T> whoHas(title: Int, now: Map<T, List<Member>>, name: (T) -> String) = listOf(
         Row("$title who", text(title), list(now, name)),
-        note("$title all", R.string.set_all),
+        header(R.string.set_all, "$title all"),
     )
 
     private fun <T> list(now: Map<T, List<Member>>, name: (T) -> String) =
         now.entries.joinToString("\n") { (what, who) -> context.getString(R.string.who_has, name(what), who.joinToString(transform = ::nameOf)) }
 
     /** With the number that it has in the preview too. */
-    private fun nameOf(member: Member) = nameOf(member.action).let { if (member.number == null) it else context.getString(R.string.numbered, it, member.number) }
+    fun nameOf(member: Member) = nameOf(member.action).let { if (member.number == null) it else context.getString(R.string.numbered, it, member.number) }
 
     private fun byDefault(value: String) = context.getString(R.string.two_values, text(R.string.as_default), value.lowercase())
 
@@ -426,7 +506,7 @@ class EditorPages(private val context: Context, private val host: Host) {
     private fun defaultTurbo(layout: Profile) = if (!layout.hasTurboButton) text(R.string.turbo_no_button) else if (layout.turbo == Turbo.OFF) text(R.string.off_in_layout) else nameOf(layout.turbo)
 
     /** Below the choices of something that's on, if it isn't what the layout says. Not while buttons differ, as it may only be true for some. */
-    private fun ownNote(isOwn: Boolean) = listOfNotNull(if (isOwn) passingNote("own", R.string.overrides_layout) else null)
+    fun ownNote(isOwn: Boolean, text: Int = R.string.overrides_layout) = listOfNotNull(if (isOwn) passingNote("own", text) else null)
 
     private fun turbos(editor: Editor): List<Row> {
         val layout = editor.profile
@@ -446,14 +526,18 @@ class EditorPages(private val context: Context, private val host: Host) {
             ownNote(!isMixed && always.isNotEmpty()) + (if (layout.hasTurboButton && (null in own || false in always)) passingNote("about", R.string.turbo_about_button) else note("about", R.string.turbo_about)) + note("rules", R.string.turbo_rules)
     }
 
-    /** Blinking stays, as buttons with their own turbo blink too. */
-    private fun layoutTurbo(profile: Profile): List<Row> {
-        val blinking = switch(R.string.blinking, profile.blinks, text(R.string.blinking_detail), R.drawable.ic_blink) { it.blink(!profile.blinks) }
-        if (!profile.hasTurboButton) return listOf(note("button", R.string.turbo_no_button_about), blinking)
+    /** How it looks stays, as buttons can have their own turbo. */
+    private fun layoutTurbo(editor: Editor): List<Row> {
+        val profile = editor.profile
+        val shown = switch(R.string.turbo_shown, profile.blinks, text(R.string.turbo_shown_detail), R.drawable.ic_blink) { it.blink(!profile.blinks) }
+        if (!profile.hasTurboButton) return listOf(
+            Row("button", text(R.string.turbo_add), text(R.string.turbo_add_detail), R.drawable.ic_add, end = End.ARROW, isDim = !editor.canAdd).onTap { if (editor.canAdd) look.start(Action.Turbo, editor) },
+            shown, note("each", R.string.turbo_each),
+        )
         val isOn = profile.turbo != Turbo.OFF
         return listOf(switch(R.string.turbo, isOn, icon = R.drawable.ic_turbo) { it.layoutTurbo(if (isOn) Turbo.OFF else Turbo.USUAL_RATE) }) +
             (if (isOn) SPEEDS.map { rate -> rate(rate, profile.turbo == rate) { it.layoutTurbo(rate) } } else emptyList()) +
-            blinking + note("about", R.string.layout_turbo_about) + note("rules", R.string.turbo_rules)
+            shown + note("about", R.string.layout_turbo_about) + note("rules", R.string.turbo_rules)
     }
 
     /** One word if there's only one strength, and both for a trigger whose end feels different. */
@@ -568,7 +652,7 @@ class EditorPages(private val context: Context, private val host: Host) {
             way(RumbleStyle.PULSES, R.string.rumble_pulses_detail),
             way(RumbleStyle.BUMPS, R.string.rumble_bumps_detail),
         )
-        val strengths = if (!vibrate.hasStrength) emptyList() else listOf(note("strength", R.string.rumble_strength)) +
+        val strengths = if (!vibrate.hasStrength) emptyList() else listOf(header(R.string.rumble_strength)) +
             STRENGTHS.map { Row(it, text(nameOf(it)), icon = iconFor(it), end = chosen(it == now.strength)).onTap { use(now.copy(strength = it)) } }
         return listOf(switch) + styles + strengths
     }
@@ -594,15 +678,19 @@ class EditorPages(private val context: Context, private val host: Host) {
         update()
     }
 
-    private fun actionsPage(title: Int, all: List<List<Action>>, editor: Editor, more: List<Row> = emptyList()): Side {
-        val now = all.find { it == adding } ?: all.first()
+    /** Each opens a page with its shapes and styles. */
+    private fun buttonsPage(title: Int, all: List<Action>, editor: Editor, more: List<Row> = emptyList()) =
+        Side(text(title), all.map { action -> Row(action, nameOf(action), detailOf(listOf(action)), end = End.ARROW).onTap { look.start(action, editor) } } + more, editor.profile)
+
+    private fun groupsPage(editor: Editor): Side {
+        val now = Presets.GROUPS.find { it == adding } ?: Presets.GROUPS.first()
         return Side(
-            text(title), all.map { choice(it, nameOf(it), detailOf(it), it == now) } + more, editor.previewOf(now),
-            actions = listOf(add(nameOf(now), now.size, editor) { it.add(now) }), status = Shown.NOT, isTrial = true,
+            text(R.string.add_groups), Presets.GROUPS.map { choice(it, nameOf(it), detailOf(it), it == now) }, editor.previewOf(now),
+            actions = listOf(add(nameOf(now), now.size, editor) { it.add(now) }), status = Shown.NOT,
         )
     }
 
-    private fun add(name: String, size: Int, editor: Editor, what: (Editor) -> Unit): Row {
+    fun add(name: String, size: Int, editor: Editor, what: (Editor) -> Unit): Row {
         val hasRoom = size <= editor.room
         return Row("add", context.getString(R.string.add_these, name), icon = R.drawable.ic_add, isDim = !hasRoom).onTap {
             if (!hasRoom) return@onTap
@@ -622,7 +710,7 @@ class EditorPages(private val context: Context, private val host: Host) {
             add(now.name, now.items.size, editor) { it.add(now) },
         )
         val rows = groups.all.map { group -> choice(group.id, group.name, group.items.map { it.action }.distinct().joinToString { nameOf(it) }, group.id == now.id, isName = true) }
-        return Side(text(R.string.add_own), rows, editor.previewOf(now), actions = tools, status = Shown.NOT, isTrial = true)
+        return Side(text(R.string.add_own), rows, editor.previewOf(now), actions = tools, status = Shown.NOT)
     }
 
     private fun deleteOwn(group: Profile) = listOf(
@@ -659,9 +747,12 @@ class EditorPages(private val context: Context, private val host: Host) {
 
     private fun nameOf(action: Action) = context.nameOf(action, host.editor?.profile)
 
-    private fun note(key: String, text: Int) = Row(key, text(text), isNote = true)
+    fun note(key: String, text: Int) = Row(key, text(text), isNote = true)
 
-    private fun passingNote(key: String, text: Int) = note(key, text).copy(isPassing = true)
+    /** What the rows below it have in common. */
+    fun header(title: Int, key: Any = "header $title") = Row(key, text(title), isHeader = true)
+
+    fun passingNote(key: String, text: Int) = note(key, text).copy(isPassing = true)
 
     private fun text(id: Int) = context.getString(id)
 
@@ -670,14 +761,19 @@ class EditorPages(private val context: Context, private val host: Host) {
     }
 
     private companion object {
+        val LIGHTS = listOf(
+            LightsStyle.ICONS to R.string.lights_icons, LightsStyle.USED to R.string.lights_used, LightsStyle.LABEL to R.string.lights_label,
+            LightsStyle.DOTS to R.string.lights_dots, LightsStyle.DOT to R.string.lights_dot,
+        )
+
         /** How fast turbo can be. */
         val SPEEDS = listOf(5, 8, Turbo.USUAL_RATE, 12, 15)
 
         val STRENGTHS = Strength.entries - Strength.OFF
 
         // What can be added, in the order of the lists.
-        val BUTTONS: List<List<Action>> = (Action.OFTEN + listOf(Button.BACK, Button.GUIDE, Button.START).map { Action.Press(it) } +
-            listOf(Action.DirectionPad) + Action.ARROWS + Action.Stick(left = true) + Action.Stick(left = false) + Action.Turbo).map { listOf(it) }
-        val EXTRAS: List<List<Action>> = (1..ExtraKey.MOST).map { listOf(Action.Extra(it)) }
+        val BUTTONS: List<Action> = Action.OFTEN + listOf(Button.BACK, Button.GUIDE, Button.START).map { Action.Press(it) } +
+            listOf(Action.DirectionPad) + Action.ARROWS + Action.Stick(left = true) + Action.Stick(left = false) + Action.Turbo
+        val EXTRAS: List<Action> = (1..ExtraKey.MOST).map { Action.Extra(it) }
     }
 }

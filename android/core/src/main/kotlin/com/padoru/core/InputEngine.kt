@@ -43,7 +43,8 @@ class InputEngine {
         stop()
         this.profile = profile
         this.macros = macros
-        combinations = Combinations(profile.starts.filter { it.isCombination && it.macro in macros }.map { it.by })
+        val starts = profile.starts.filter { it.isOn && it.isCombination && it.macro in macros }
+        combinations = Combinations(starts.map { it.by }, starts.filter { it.isTogether }.map { it.by }.toSet())
     }
 
     /** One button that's pressed again and again. */
@@ -142,7 +143,7 @@ class InputEngine {
 
     /** @param from The macro that pressed the key. Null if that was the player. */
     private fun begin(by: Set<Action>, now: Long, from: Playing? = null) {
-        val start = profile?.startOf(by) ?: return
+        val start = profile?.startOf(by)?.takeIf { it.isOn } ?: return
         val macro = macros[start.macro]?.takeIf { it.steps.isNotEmpty() } ?: return
         // Or macros that start each other could never be stopped.
         val chain = if (from == null) playing.find { it.isChained && (it.start == start || it.root == start) } else null

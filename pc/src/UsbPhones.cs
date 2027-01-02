@@ -32,6 +32,7 @@ namespace Padoru
         public static readonly byte[] Leaving = { (byte)'P', (byte)'a', (byte)'d', 1, 10 };
 
         static readonly byte[] Question = { (byte)'P', (byte)'a', (byte)'d', 1, 13 }, Answer = { (byte)'P', (byte)'a', (byte)'d', 1, 14 };
+        static readonly byte[] StartOf = { (byte)'P', (byte)'a', (byte)'d', 1, 15 }, Ready = { (byte)'P', (byte)'a', (byte)'d', 1, 16 }, PartOf = { (byte)'P', (byte)'a', (byte)'d', 1, 17 };
 
         static readonly Func<string, bool> Nobody = delegate { return false; };
 
@@ -40,6 +41,7 @@ namespace Padoru
         readonly Action<IEnumerable<string>> onListening;
         readonly Func<string, Feedback> feedbackFor;
         readonly Latency latency;
+        readonly Backups backups;
         readonly Handover handover;
         readonly Dictionary<string, Stopwatch> midiWaits = new Dictionary<string, Stopwatch>(); // By serial number. Only used by the finder.
         readonly Func<string, bool> isElsewhere, hasOtherWay, opensApp, isNew;
@@ -106,8 +108,10 @@ namespace Padoru
         /// <param name="strangers">Phones that are connected in another way and may use the cable, but it isn't known which one. See <see cref="CableUse.Meet"/>.</param>
         /// <param name="feedbackFor">What to tell the phone on this connection about its virtual controller.</param>
         /// <param name="latency">Asks the phone that it tests.</param>
-        public UsbPhones(string pcId, DeviceBook book, Action<string, byte[]> onReport, Action<IEnumerable<string>> onListening, Func<string, bool> isElsewhere, Handover handover, Func<string, bool> opensApp, Func<string, bool> hasOtherWay, Func<string, bool> isNew, Func<ICollection<string>> strangers, Func<string, Feedback> feedbackFor, Latency latency)
+        /// <param name="backups">Answers what phones ask about theirs.</param>
+        public UsbPhones(string pcId, DeviceBook book, Action<string, byte[]> onReport, Action<IEnumerable<string>> onListening, Func<string, bool> isElsewhere, Handover handover, Func<string, bool> opensApp, Func<string, bool> hasOtherWay, Func<string, bool> isNew, Func<ICollection<string>> strangers, Func<string, Feedback> feedbackFor, Latency latency, Backups backups)
         {
+            this.backups = backups;
             this.latency = latency;
             this.feedbackFor = feedbackFor;
             Stopwatch clock = Stopwatch.StartNew();
@@ -420,6 +424,7 @@ namespace Padoru
                 }
             };
             book.Recognise(id, serial);
+            var carrier = new Carrier(phone.Write, backups, () => WhoIs(path, serial));
             try
             {
                 using (new Repeater(() => tell(false), Teller.LookMs)) // Reading waits for the phone, which says little while nobody touches it.
@@ -446,6 +451,7 @@ namespace Padoru
                     }
                     if (isDue) tell(true);
                     byte[] report = phone.Read();
+                    if (carrier.Takes(report)) continue;
                     byte[] answer = report == null ? null : AnswerIn(report);
                     if (answer != null) latency.Answered(id, answer[0], answer[1], answer[2]);
                     if (report != null) book.HearCable(id, report, serial, !isReached);
@@ -476,8 +482,97 @@ namespace Padoru
             }
             finally
             {
+                carrier.Dispose(); // First, as the phone is closed after this.
                 if (!isSilent) onReport(id, null);
             }
+        }
+
+        /// <summary>
+        /// Brings backups over the cable, next to the presses. Answers on a thread of its own, and only while nobody plays. See the phone
+        /// app's CableProtocol.kt.
+        /// </summary>
+        public sealed class Carrier : IDisposable
+        {
+            const int CalmMs = 1000, GoneMs = 10000, WaitMs = 20;
+            static readonly byte[] Idle = { 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }; // The 8 is a D-pad that nobody presses.
+            readonly Func<byte[], bool> write;
+            readonly Backups backups;
+            readonly Func<string> who;
+            readonly Stopwatch sincePlay = new Stopwatch();
+            Parts.Joiner joiner;
+            Thread answering;
+            volatile int turn; // Goes up with every question, which ends the answer before.
+
+            public Carrier(Func<byte[], bool> write, Backups backups, Func<string> who)
+            {
+                this.write = write;
+                this.backups = backups;
+                this.who = who;
+            }
+
+            /// <summary>Returns whether this message belongs to a backup. Call it with every one.</summary>
+            public bool Takes(byte[] message)
+            {
+                if (message == null) return false;
+                if (Is(message, StartOf) && message.Length == StartOf.Length + Parts.StartSize)
+                {
+                    Stop();
+                    joiner = new Parts.Joiner(message.Skip(StartOf.Length).ToArray());
+                    write(Ready);
+                    return true;
+                }
+                if (Is(message, PartOf))
+                {
+                    byte[] question = joiner == null ? null : joiner.Add(message.Skip(PartOf.Length).ToArray());
+                    if (question == null) return true;
+                    joiner = null;
+                    int mine = turn;
+                    answering = new Thread(() => Answer(question, mine)) { IsBackground = true };
+                    answering.Start();
+                    return true;
+                }
+                if (message.Length == ReportSize && !message.Skip(1).SequenceEqual(Idle)) lock (sincePlay) sincePlay.Restart();
+                return false;
+            }
+
+            void Answer(byte[] question, int mine)
+            {
+                try
+                {
+                    var parts = new Parts(backups.Answer(question));
+                    Send(Transfer.Joined(StartOf, parts.Start), mine);
+                    for (int i = 0; i < parts.Count; i++) Send(Transfer.Joined(PartOf, parts.Part(i)), mine);
+                }
+                catch (IOException e) // Unplugged, or another question came.
+                {
+                    if (turn == mine) Log.Write("A backup ended early: " + e.Message, who());
+                }
+                catch (OutOfMemoryException e) { Log.Write("A backup ended early: " + e.Message, who()); }
+            }
+
+            void Send(byte[] message, int mine)
+            {
+                while (turn == mine && IsPlaying()) Thread.Sleep(WaitMs);
+                for (Stopwatch waited = Stopwatch.StartNew(); ; )
+                {
+                    if (turn != mine) throw new IOException("It was stopped.");
+                    if (write(message)) return;
+                    if (waited.ElapsedMilliseconds > GoneMs) throw new IOException("The phone doesn't take it.");
+                }
+            }
+
+            bool IsPlaying() { lock (sincePlay) return sincePlay.IsRunning && sincePlay.ElapsedMilliseconds < CalmMs; }
+
+            static bool Is(byte[] message, byte[] header) { return message.Length >= header.Length && message.Take(header.Length).SequenceEqual(header); }
+
+            void Stop()
+            {
+                turn++;
+                if (answering != null) answering.Join();
+                answering = null;
+            }
+
+            public void Dispose() { Stop(); }
         }
 
         /// <summary>The phone connects in another way now, so that a game goes on while the cable changes. Until then this still counts.</summary>

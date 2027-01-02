@@ -25,6 +25,8 @@ import javax.crypto.spec.SecretKeySpec
  *
  * For its latency test, it asks a question, and the phone answers at once with the same number and [PressTimes]. Both are signed and counted too.
  *
+ * For a backup, the phone says which port it opened. The PC connects to that. See [Transfer]. Versions before 1.6 ignore it.
+ *
  * To unpair, a connected phone sends a signed unpair. A PC that unpaired a phone just treats it as a new one.
  */
 object WifiProtocol {
@@ -42,6 +44,7 @@ object WifiProtocol {
     private const val FEEDBACK = 12
     private const val QUESTION = 13
     private const val ANSWER = 14
+    private const val MEET = 15
 
     private const val HEADER_SIZE = 5
     private const val ID_SIZE = 8
@@ -137,6 +140,12 @@ object WifiProtocol {
      */
     fun answer(phoneId: String, session: ByteArray, counter: Int, number: Byte, times: ByteArray, key: ByteArray): ByteArray {
         val packet = header(ANSWER) + phoneId.hexToBytes() + session + bytes(counter) + number + times
+        return packet + signature(packet, key)
+    }
+
+    /** Asks the PC to connect to this phone. Shares its [counter] with [input]. See [Transfer] for the [nonce]. */
+    fun meet(phoneId: String, session: ByteArray, counter: Int, port: Int, nonce: ByteArray, key: ByteArray): ByteArray {
+        val packet = header(MEET) + phoneId.hexToBytes() + session + bytes(counter) + port.toByte() + (port shr 8).toByte() + nonce
         return packet + signature(packet, key)
     }
 

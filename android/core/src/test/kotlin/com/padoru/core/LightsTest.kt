@@ -30,6 +30,13 @@ class LightsTest {
     @Test fun `DirectInput is Bluetooth too`() =
         check(OFF, USE, OFF, null, null, ConnectionStatus(Mode.PLAIN, Connection.BLUETOOTH, isWorking = true, inUse = Mode.PLAIN, isBluetoothSetUp = true))
 
+    @Test fun `isn't ready without a network`() {
+        val cable = ConnectionStatus(Mode.AUTOMATIC, Connection.WIRED, isWorking = true, inUse = Mode.WINUSB, wifi = Wifi.SEARCHING, cable = Mode.WINUSB, isOffNetwork = true)
+        check(OFF, OFF, USE, Mode.WINUSB, null, cable)
+        assertEquals(RowState.NOT_CONNECTED, rowStates(cable).wifi)
+        check(BUSY, OFF, OFF, null, null, ConnectionStatus(Mode.WIFI, Connection.WIFI, wifi = Wifi.SEARCHING, isOffNetwork = true))
+    }
+
     @Test fun `what was chosen blinks until it works`() {
         check(BUSY, OFF, OFF, null, null, ConnectionStatus(Mode.AUTOMATIC, Connection.WIFI, wifi = Wifi.SEARCHING))
         check(BUSY, OFF, OFF, null, null, ConnectionStatus(Mode.WIFI, Connection.WIFI))

@@ -39,6 +39,7 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.SocketAddress
 import java.security.SecureRandom
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
@@ -352,6 +353,24 @@ class WifiGamepad(context: Context, private val modes: ModeSync) : GamepadTransp
         if (isTarget) {
             mayPickByItself = false
             forgetTarget()
+        }
+    }
+
+    /** The PC that this is connected to. */
+    class Peer(val address: InetAddress, val key: ByteArray)
+
+    /** Null if there's none. Waits for the answer, so not for the main thread. */
+    fun peer(): Peer? {
+        val answer = CompletableFuture<Peer?>()
+        worker.post { answer.complete(if (session == null) null else (address as? InetSocketAddress)?.address?.let { Peer(it, sessionKey) }) }
+        return answer.get()
+    }
+
+    /** Asks the PC to connect to this [port]. See [com.padoru.core.Transfer]. */
+    fun meet(port: Int, nonce: ByteArray) {
+        worker.post {
+            val session = session ?: return@post
+            address?.let { transmit(WifiProtocol.meet(phoneId, session, ++counter, port, nonce, sessionKey), it) }
         }
     }
 

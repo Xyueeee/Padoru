@@ -129,7 +129,7 @@ namespace Padoru
         {
             if (isStuck) return "The phone doesn't receive anything through its cable. Unplug the cable and plug it back in.";
             if (how != null)
-                return mode == ConnectionMode.Automatic && needsSetup && !how.StartsWith("Wired") ? "To use the cable instead, set up WinUSB with \"Add a phone\"." : null;
+                return mode == ConnectionMode.Automatic && needsSetup && !how.StartsWith("Cable") ? "To use the cable instead, set up WinUSB with \"Add a phone\"." : null;
             if (isNew) return "It can't be reached now. It changes once it connects.";
             if (needsSetup && mode == ConnectionMode.WinUsb) return "Set up WinUSB for it with \"Add a phone\". You only do that once.";
             return string.Join(" ", ModeSync.Waiting(mode, true).Split('\n').Skip(1));

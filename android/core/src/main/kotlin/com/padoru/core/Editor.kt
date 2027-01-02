@@ -9,10 +9,12 @@ import kotlin.math.min
  * Changes a profile by touch: a tap selects, a drag moves, a pull resizes. Everything is in pixels from the corner of [area].
  * Each of these goes on until [release] and is then one step for [undo].
  *
- * @param size What the lights take up.
+ * @param sizeOf What the lights take up in each style.
  * @param smallest The smallest half of a control that a finger still hits.
  */
-class Editor(start: Profile, private val area: Area, private val size: LightsSize, private val smallest: Float) {
+class Editor(start: Profile, private val area: Area, private val sizeOf: (LightsStyle) -> LightsSize, private val smallest: Float) {
+    constructor(start: Profile, area: Area, size: LightsSize, smallest: Float) : this(start, area, { size }, smallest)
+
     var profile = start
         private set
 
@@ -37,6 +39,12 @@ class Editor(start: Profile, private val area: Area, private val size: LightsSiz
     var guideY: Float? = null
         private set
 
+    /** What it was before a slider is moved. */
+    private var sliding: Profile? = null
+
+    /** What it was before one of its sides is moved. */
+    private var stretching: Control? = null
+
     private val undos = ArrayDeque<Profile>()
     private val redos = ArrayDeque<Profile>()
     val canUndo get() = undos.isNotEmpty()
@@ -44,7 +52,7 @@ class Editor(start: Profile, private val area: Area, private val size: LightsSiz
 
     /** In the order of [Profile.items]. */
     val controls: List<Control> get() = profile.layout(0f, 0f, area.width, area.height, area.before, area.after).controls
-    val lights: Control get() = profile.lights(area, size)
+    val lights: Control get() = profile.lights(area, sizeOf(profile.lightsStyle))
 
     /** How many more there can be. */
     val room get() = MOST - profile.items.size
@@ -129,6 +137,13 @@ class Editor(start: Profile, private val area: Area, private val size: LightsSiz
         selected = also + controls.withIndex().filter { (_, it) -> it.cx in min(x1, x2)..max(x1, x2) && it.cy in min(y1, y2)..max(y1, y2) }.map { it.index }
     }
 
+    /** Exactly these, whatever groups they're in. */
+    fun select(which: Set<Int>) {
+        release()
+        areLightsSelected = false
+        selected = which.filter { it in profile.items.indices }.toSet()
+    }
+
     fun selectAll() {
         release()
         areLightsSelected = false
@@ -174,10 +189,52 @@ class Editor(start: Profile, private val area: Area, private val size: LightsSiz
         if (!areLightsSelected) change { it.scale = (it.scale * factor).coerceIn(limits(it)) }
     }
 
+    /** Whether the sides of what's selected can be moved. Only for one button, as a group would lose its proportions. */
+    val canStretch get() = !isGrouping && !areLightsSelected && selected.size == 1 && shapes.isNotEmpty()
+
+    /** Moves one side, while the other one stays. @param by How far outwards since the finger came down. */
+    fun stretch(side: Edge, by: Float) {
+        if (!canStretch) return
+        val i = selected.single()
+        if (stretching == null) {
+            release()
+            sliding = profile
+            stretching = controls[i]
+        }
+        val from = stretching ?: return
+        val half = if (side.isVertical) from.halfHeight else from.halfWidth
+        val room = when (side) {
+            Edge.TOP -> from.cy + half
+            Edge.BOTTOM -> area.height - from.cy + half
+            Edge.LEFT -> from.cx + half + area.before
+            Edge.RIGHT -> area.width + area.after - from.cx + half
+        } / 2
+        val new = (half + by / 2).coerceIn(min(smallest, half), max(half, min(LARGEST * unit, room)))
+        val moved = (new - half) * if (side == Edge.TOP || side == Edge.LEFT) -1 else 1
+        val box = if (side.isVertical) from.copy(cy = from.cy + moved, halfHeight = new) else from.copy(cx = from.cx + moved, halfWidth = new)
+        if (isBlocked(box) && !isBlocked(from)) return
+        profile = profile.copy(items = profile.items.mapIndexed { at, item -> if (at == i) item.copy(place = placesOf(listOf(box), item.place.anchor).single()) else item })
+    }
+
+    /** Whether the player number is next to them. */
+    fun showPlayer(isShown: Boolean) = change(profile.copy(showsPlayer = isShown))
+
+    /** They get out of the way if they're larger now. */
+    fun lightsStyle(style: LightsStyle) {
+        release()
+        val new = profile.copy(lightsStyle = style)
+        val box = new.lights(area, sizeOf(style))
+        if (!areLightsSelected || !isBlocked(box)) return step(new)
+        val hold = Hold(new, emptyList(), listOf(box), isFree = false)
+        step(free(hold, At(hold.x, hold.y, 1f), box.halfWidth, box.halfHeight)?.let { placed(hold, it) } ?: new)
+    }
+
     /** The finger is gone. */
     fun release() {
-        hold?.let { if (it.start != profile) remember(it.start) }
+        (hold?.start ?: sliding)?.let { if (it != profile) remember(it) }
         hold = null
+        sliding = null
+        stretching = null
         guideX = null
         guideY = null
     }
@@ -186,6 +243,18 @@ class Editor(start: Profile, private val area: Area, private val size: LightsSiz
     fun add(actions: List<Action>) {
         if (actions.isEmpty() || actions.size > room) return
         insert(profile.copy(items = usual(actions)))
+    }
+
+    /** A new one as it usually is, or like the one that's there already. */
+    fun usual(action: Action): Item = usual(listOf(action)).single()
+
+    /** An editor for only [item], to set it up before it's added. */
+    fun trying(item: Item) = Editor(profile.copy(items = listOf(item)), area, sizeOf, smallest).apply { selectAll() }
+
+    fun previewOf(item: Item): Profile = enlarged(profile.copy(items = listOf(item)), listOf(0))
+
+    fun add(item: Item) {
+        if (canAdd) insert(profile.copy(items = listOf(item)))
     }
 
     /** What's selected, to be added to any layout. Null if it isn't a group. */
@@ -208,13 +277,14 @@ class Editor(start: Profile, private val area: Area, private val size: LightsSiz
         insert(part.copy(items = part.items.map { it.copy(groups = it.groups.map(::new)) }, groupNames = part.groupNames.mapKeys { new(it.key) }))
     }
 
-    fun previewOf(part: Profile): Profile = enlarged(part, part.items.indices.toList())
+    /** As it would look in this layout. */
+    fun previewOf(part: Profile): Profile = enlarged(part.copy(look = profile.look), part.items.indices.toList())
 
     private fun usual(actions: List<Action>): List<Item> {
         val group = if (actions.size == 1) emptyList() else listOf(newGroup())
         return actions.map { action ->
             val own = profile.items.find { it.action == action }.takeIf { actions.size == 1 } ?: Presets.usual(action)
-            own.copy(steering = null, groups = group, full = null, turbo = action.usualTurbo, press = null, end = null, alwaysTurbo = true)
+            own.copy(steering = null, groups = group, full = null, turbo = action.usualTurbo, press = null, end = null, alwaysTurbo = true, look = Look())
         }
     }
 
@@ -488,6 +558,81 @@ class Editor(start: Profile, private val area: Area, private val size: LightsSiz
     /** See [Profile.blinks]. */
     fun blink(isOn: Boolean) = change(profile.copy(blinks = isOn))
 
+    /** The shapes that everything that's selected can have. */
+    val shapes: List<Shape> get() = selected.map { Shape.all(profile.items[it].action) }.reduceOrNull { all, those -> all.filter { it in those } }.orEmpty()
+
+    /** Where they are and what shape they have. */
+    val places: List<Place> get() = selected.map { profile.items[it].place }
+
+    /** More than one if they differ. */
+    val shape: Set<Shape> get() = places.map { it.shape }.toSet()
+
+    /** Each stays where it is, but on the screen and beside the lights. */
+    fun shape(shape: Shape) {
+        release()
+        val changed = profile.copy(items = profile.items.mapIndexed { i, item -> if (i in selected) item.copy(place = shape.of(item.place)) else item })
+        val boxes = changed.layout(0f, 0f, area.width, area.height, area.before, area.after).controls
+        step(changed.copy(items = changed.items.mapIndexed { i, item ->
+            if (item == profile.items[i]) return@mapIndexed item
+            val hold = Hold(changed, listOf(i), listOf(boxes[i]), isFree = false)
+            val at = At(hold.x, hold.y, 1f)
+            item.copy(place = placesOf(listOf(moved(boxes[i], hold, free(hold, at, boxes[i].halfWidth, boxes[i].halfHeight) ?: at)), item.place.anchor).single())
+        }))
+    }
+
+    /** What's selected, or the layout, gets a ready-made look. Null is for the layout's. */
+    fun style(style: Style?) = change(
+        if (selected.isEmpty()) profile.copy(look = (style?.look ?: Look.USUAL).keeping(profile.look))
+        else profile.copy(items = profile.items.mapIndexed { i, item -> if (i in selected) item.copy(look = (style?.look ?: Look()).keeping(item.look)) else item }),
+    )
+
+    /** What a part of the look is about. Letters are only for what has some. */
+    private fun drawn(part: LookPart<*>) = selected.filter { part.isFor(profile.items[it].action) }
+
+    /** Whether the look of letters can be set. */
+    val hasLetters get() = selected.isEmpty() || drawn(LookPart.LETTERS).isNotEmpty()
+
+    /** Whether [part] makes sense for anything that's selected, or anywhere in the layout. */
+    fun has(part: LookPart<*>) = if (selected.isEmpty()) profile.items.isEmpty() || profile.items.any { part.isFor(it.action) } else drawn(part).isNotEmpty()
+
+    /** Whether nothing but sticks is selected. */
+    val isSticks get() = selected.isNotEmpty() && selected.all { profile.items[it].action is Action.Stick }
+
+    /** Whether other controllers have other letters there. */
+    val hasSigns get() = selected.isEmpty() || selected.any { Look.hasSigns(profile.items[it].action) }
+
+    /** Whether the user can type what's on it. Extra keys have a name for that. */
+    val canWrite get() = selected.size == 1 && hasLetters && extra == null
+
+    /** The same for the colours that only A, B, X and Y have. */
+    val hasFace get() = selected.isEmpty() || selected.any { profile.items[it].action in Look.FACE }
+
+    /** What's chosen for what's selected, or for the layout if that's nothing. More than one if they differ. */
+    fun <T : Any> own(part: LookPart<T>): Set<T?> = if (selected.isEmpty()) setOf(part.of(profile.look)) else drawn(part).map { part.of(profile.items[it].look) }.toSet()
+
+    /** What that comes to, and who has it. */
+    fun <T : Any> now(part: LookPart<T>): Map<T?, List<Member>> = if (selected.isEmpty()) mapOf(part.of(profile.look) to emptyList()) else whoHas(drawn(part)) { part.of(profile.lookOf(it)) }
+
+    fun <T : Any> look(part: LookPart<T>, value: T?) = change(looking(part, value))
+
+    /** The same while a slider is moved. All of it is one step, which ends with [release]. */
+    fun <T : Any> slide(part: LookPart<T>, value: T?) {
+        if (sliding == null) {
+            release()
+            sliding = profile
+        }
+        profile = looking(part, value)
+    }
+
+    private fun <T : Any> looking(part: LookPart<T>, value: T?): Profile {
+        if (selected.isEmpty()) return profile.copy(look = part.with(profile.look, value).withoutUsual())
+        val which = drawn(part)
+        return profile.copy(items = profile.items.mapIndexed { i, item -> if (i in which) item.copy(look = part.with(item.look, value)) else item })
+    }
+
+    /** Whether any of them has something that isn't the layout's. */
+    val hasOwnLook get() = selected.any { profile.items[it].look.current != Look() }
+
     /** What the layout makes of the game's rumble. */
     fun rumble(new: Rumble) = change(profile.copy(rumble = new))
 
@@ -699,7 +844,7 @@ class Editor(start: Profile, private val area: Area, private val size: LightsSiz
         val anchor = from ?: Anchor.entries.minBy { abs(middle - edge(it)) }
         return boxes.map {
             val x = (it.cx - edge(anchor)) / unit
-            Place(anchor, if (anchor == Anchor.RIGHT) -x else x, (it.cy - area.height) / unit + Profile.HEIGHT, it.halfWidth / unit, it.halfHeight / unit, it.round)
+            Place(anchor, if (anchor == Anchor.RIGHT) -x else x, (it.cy - area.height) / unit + Profile.HEIGHT, it.halfWidth / unit, it.halfHeight / unit, it.round, it.corners)
         }
     }
 
@@ -715,7 +860,7 @@ class Editor(start: Profile, private val area: Area, private val size: LightsSiz
     private fun overlaps(control: Control, lights: Control): Boolean {
         val dx = abs(control.cx - lights.cx) - lights.halfWidth
         val dy = abs(control.cy - lights.cy) - lights.halfHeight
-        return if (control.round) hypot(max(dx, 0f), max(dy, 0f)) < control.halfWidth - TOUCHING else dx < control.halfWidth - TOUCHING && dy < control.halfHeight - TOUCHING
+        return if (control.round && abs(control.halfWidth - control.halfHeight) < 1) hypot(max(dx, 0f), max(dy, 0f)) < control.halfWidth - TOUCHING else dx < control.halfWidth - TOUCHING && dy < control.halfHeight - TOUCHING
     }
 
     companion object {

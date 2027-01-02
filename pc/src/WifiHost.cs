@@ -166,7 +166,7 @@ namespace Padoru
                 {
                     if (Accept(message)) OnMode(message.PhoneId, message.State);
                 }
-                else if (message.Answer != null) Accept(message);
+                else if (message.Answer != null || message.Nonce != null) Accept(message);
                 else if (message.IsUnpair)
                 {
                     if (!Accept(message)) return null;
@@ -176,6 +176,16 @@ namespace Padoru
                 else if (message.IsReveal) Reveal(message);
                 else Admit(message, replies);
                 return null;
+            }
+        }
+
+        /// <summary>What was agreed on when it was paired, or null.</summary>
+        public byte[] KeyOf(string phoneId)
+        {
+            lock (keys)
+            {
+                byte[] key;
+                return keys.TryGetValue(phoneId, out key) ? key : null;
             }
         }
 

@@ -21,7 +21,7 @@ class HelpPage(private val context: Context, private val onOpen: (Page) -> Unit,
         val guide = Row("guide", text(R.string.help_guide), text(R.string.help_guide_about), R.drawable.ic_guide, iconColor = R.color.text, end = End.ARROW).onTap(onGuide)
         // The keyboard leaves no room for the groups.
         if (search.isNotBlank()) return found.map(::rowOf)
-        return listOf(guide) + found.groupBy { it.group }.flatMap { (group, topics) -> listOf(Row(group, group, isNote = true)) + topics.map(::rowOf) }
+        return listOf(guide) + found.groupBy { it.group }.flatMap { (group, topics) -> listOf(Row(group, group, isHeader = true)) + topics.map(::rowOf) }
     }
 
     private fun rowOf(topic: Topic) = Row(topic, topic.question, end = End.ARROW).onTap {

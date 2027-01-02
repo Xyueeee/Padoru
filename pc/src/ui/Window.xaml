@@ -176,6 +176,12 @@
       </StackPanel></CheckBox>
     </StackPanel></ScrollViewer>
 
+    <ScrollViewer x:Name="BackupsPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed"><StackPanel Margin="12,0,12,12" MaxWidth="1024">
+      <TextBlock Style="{DynamicResource Note}" Margin="12,8,12,12" Text="Layouts that phones backed up to this PC. To open one, go to Layout on the phone and choose From the PC."/>
+      <StackPanel x:Name="BackupList"/>
+      <TextBlock x:Name="NoBackups" Text="No backups yet. On the phone, open a layout and choose Back up to the PC." Margin="12,12,12,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+    </StackPanel></ScrollViewer>
+
     <ScrollViewer x:Name="NetworksPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed"><StackPanel Margin="12,0,12,12" MaxWidth="1024">
       <TextBlock Style="{DynamicResource Note}" Margin="12,8,12,12" Text="Over Wi-Fi, phones can only find this PC on networks that are on. Leave public and shared ones off. Bluetooth and the cable always work."/>
       <StackPanel x:Name="NetworkList"/>
@@ -229,6 +235,7 @@
         <ListBox x:Name="Tabs" SelectedIndex="0" ItemContainerStyle="{DynamicResource Tab}" AutomationProperties.Name="Pages">
           <ListBoxItem AutomationProperties.Name="Devices"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8EA;" FontFamily="{DynamicResource Icons}" FontSize="16" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBlock Text="Devices"/></StackPanel></ListBoxItem>
           <ListBoxItem AutomationProperties.Name="Controllers"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7FC;" FontFamily="{DynamicResource Icons}" FontSize="16" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBlock Text="Controllers"/></StackPanel></ListBoxItem>
+          <ListBoxItem AutomationProperties.Name="Backups"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74E;" FontFamily="{DynamicResource Icons}" FontSize="16" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBlock Text="Backups"/></StackPanel></ListBoxItem>
           <ListBoxItem AutomationProperties.Name="Settings"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE713;" FontFamily="{DynamicResource Icons}" FontSize="16" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBlock Text="Settings"/></StackPanel></ListBoxItem>
           <ListBoxItem AutomationProperties.Name="Help"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE897;" FontFamily="{DynamicResource Icons}" FontSize="16" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBlock Text="Help"/></StackPanel></ListBoxItem>
           <ListBoxItem x:Name="LogTab" AutomationProperties.Name="Log"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8A5;" FontFamily="{DynamicResource Icons}" FontSize="16" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBlock Text="Log"/></StackPanel></ListBoxItem>

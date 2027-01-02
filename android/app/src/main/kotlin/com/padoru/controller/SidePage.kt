@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.padoru.core.Area
+import com.padoru.core.Box
 import com.padoru.core.Editor
 import com.padoru.core.Presets
 import com.padoru.core.Profile
@@ -35,7 +36,7 @@ enum class Shown { NOT, IN_PLACE, ALONE }
  * @property startsAt Which row to have in view when it opens, for a long list.
  * @property actions What's clear without words, as icons next to the title.
  */
-class Side(val title: String, val rows: List<Row>, val preview: Profile, val above: View? = null, val actions: List<Row> = emptyList(), val status: Shown = Shown.IN_PLACE, val isTrial: Boolean = false, val numbers: List<Int?> = emptyList(), val runs: List<Row> = emptyList(), val below: View? = null, val hasPreview: Boolean = true, val marked: Touched = Touched(), val startsAt: Int? = null, val belowShare: Float = 1f)
+class Side(val title: String, val rows: List<Row>, val preview: Profile, val above: View? = null, val actions: List<Row> = emptyList(), val status: Shown = Shown.IN_PLACE, val isTrial: Boolean = true, val numbers: List<Int?> = emptyList(), val runs: List<Row> = emptyList(), val below: View? = null, val hasPreview: Boolean = true, val marked: Touched = Touched(), val startsAt: Int? = null, val belowShare: Float = 1f)
 
 /** A page over the editor, like those of the menu: what can be done on the left, and how it looks on the right. */
 @SuppressLint("ViewConstructor")
@@ -87,7 +88,8 @@ class SidePage(context: Context, onBack: () -> Unit) : LinearLayout(context) {
 
     /** @param area The screen that the preview is a small copy of. */
     fun show(side: Side, area: Area) {
-        val isOther = !isOpen || title.text.toString() != side.title
+        // Two pages in a row can have the same title, as with a colour and all the others.
+        val isOther = !isOpen || title.text.toString() != side.title || head.getChildAt(0) !== side.above
         if (isOther) {
             scroll.scrollTo(0, 0)
             // Once the rows are there.
@@ -101,7 +103,8 @@ class SidePage(context: Context, onBack: () -> Unit) : LinearLayout(context) {
         }
         actions.show(side.actions)
         runs.show(side.runs)
-        (stage.layoutParams as LayoutParams).marginStart = if (side.runs.isEmpty()) px(INSET) else 0
+        val inset = if (side.runs.isEmpty()) px(INSET) else 0
+        (stage.layoutParams as LayoutParams).let { if (it.marginStart != inset) stage.layoutParams = it.apply { marginStart = inset } } // Only setting them makes Android look at it.
         val isLong = side.above == null && side.rows.size > LONG
         scroll.visibility = if (isLong) GONE else VISIBLE
         list.visibility = if (isLong) VISIBLE else GONE
@@ -206,10 +209,10 @@ private class Stage(context: Context) : FrameLayout(context) {
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         val dp = resources.displayMetrics.density
-        pad.background = GradientDrawable().apply {
-            cornerRadius = 12 * dp
-            setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.line))
-        }
+        fun rounded() = GradientDrawable().apply { cornerRadius = 12 * dp }
+        pad.background = rounded()
+        pad.clipToOutline = true
+        pad.foreground = rounded().apply { setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.line)) }
         addView(pad, LayoutParams(0, 0, Gravity.CENTER))
         addView(status, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.LEFT))
     }
@@ -222,6 +225,8 @@ private class Stage(context: Context) : FrameLayout(context) {
         pad.numbers = side.numbers
         pad.marked = side.marked
         profile = side.preview
+        status.lights.style = profile.lightsStyle
+        status.lights.hasNumber = profile.showsPlayer
         area = Area(on.width, on.height)
         shown = side.status
         status.visibility = if (shown == Shown.NOT) GONE else VISIBLE
@@ -252,6 +257,11 @@ private class Stage(context: Context) : FrameLayout(context) {
         if (shown == Shown.ALONE) {
             status.translationX = (width - status.width * scale) / 2
             status.translationY = (height - status.height * scale) / 2
+            // Where it's drawn on this small screen, not where it is in the layout.
+            val halfWidth = status.width * scale / 2
+            val halfHeight = status.height * scale / 2
+            val (x, y) = pad.width / 2f to pad.height / 2f
+            status.standOn(profile.look, Area(pad.width.toFloat(), pad.height.toFloat()), Box(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight))
         } else {
             status.place(profile, area)
             status.translationX = pad.left + status.translationX * scale

@@ -3,7 +3,7 @@ package com.padoru.controller
 import android.content.Context
 
 /** Whether the app is dark. The names are saved. */
-enum class Look(val title: Int) {
+enum class Theme(val title: Int) {
     SYSTEM(R.string.theme_system), DARK(R.string.theme_dark), LIGHT(R.string.theme_light);
 
     fun save(context: Context) = prefs(context).edit().putString(KEY, name).apply()

@@ -16,6 +16,9 @@ package com.padoru.core
  *
  * For its latency test, the PC asks a question, and the phone answers at once with the same number and [PressTimes].
  *
+ * For a backup, the phone says what's coming, and the PC that it's ready. Then it comes in pieces, and the answer comes back the same
+ * way. Presses go on meanwhile. See [Parts]. Versions before 1.6 never say that they're ready.
+ *
  * Before the PC lets go of the cable for good, it says what the user wants to use it for next. Only the user can choose that
  * on the phone, but the app can open the right place.
  *
@@ -39,6 +42,9 @@ object CableProtocol {
     private val FEEDBACK = header(12)
     private val QUESTION = header(13)
     private val ANSWER = header(14)
+    private val START = header(15)
+    private val READY = header(16)
+    private val PART = header(17)
 
     /** Android holds up to 4 messages that the PC hasn't read, so once this many are sent, it's reading. */
     const val PINGS = 5
@@ -64,6 +70,18 @@ object CableProtocol {
 
     /** @param times See [PressTimes.said]. */
     fun answer(number: Byte, times: ByteArray): ByteArray = ANSWER + number + times
+
+    /** From [Parts.start]. */
+    fun start(what: ByteArray): ByteArray = START + what
+
+    fun start(buffer: ByteArray, length: Int): ByteArray? = body(START, Parts.START_SIZE, buffer, length)
+
+    fun isReady(buffer: ByteArray, length: Int): Boolean = body(READY, 0, buffer, length) != null
+
+    /** From [Parts.part]. */
+    fun part(what: ByteArray): ByteArray = PART + what
+
+    fun part(buffer: ByteArray, length: Int): ByteArray? = if (length > PART.size) body(PART, length - PART.size, buffer, length) else null
 
     private fun header(type: Int) = byteArrayOf('P'.code.toByte(), 'a'.code.toByte(), 'd'.code.toByte(), 1, type.toByte())
 

@@ -93,6 +93,15 @@ class MacroView(context: Context, private val macros: Macros, private val screen
         show(Kind.BLOCKS)
     }
 
+    /** Goes on where [old] was. For when the app becomes dark or light. Its name is asked again, and a recording is over. */
+    fun take(old: MacroView) {
+        editor = old.editor ?: return
+        kind = if (old.name == null) old.kind else old.kind?.from
+        making = old.making
+        last = old.last
+        update()
+    }
+
     fun close() {
         hideKeyboard()
         record.close()
@@ -201,7 +210,7 @@ class MacroView(context: Context, private val macros: Macros, private val screen
         }
         timeline.show(macro, editor.selected)
         fun side(title: String, rows: List<Row>, actions: List<Row> = emptyList(), above: View? = null, startsAt: Int? = null) =
-            Side(title, rows, screen.profile, above, actions, Shown.NOT, runs = if (macro.blocks.isEmpty()) emptyList() else listOf(playing(), tool(R.string.stop_macro, R.drawable.ic_stop, what = timeline::stop)), below = if (macro.blocks.isEmpty()) null else timeline, marked = macro.touchedAt(timeline.atMs), startsAt = startsAt, belowShare = if (macro.steps.distinctBy { it.control }.size > FEW) 2f else 1f)
+            Side(title, rows, screen.profile, above, actions, Shown.NOT, isTrial = false, runs = if (macro.blocks.isEmpty()) emptyList() else listOf(playing(), tool(R.string.stop_macro, R.drawable.ic_stop, what = timeline::stop)), below = if (macro.blocks.isEmpty()) null else timeline, marked = macro.touchedAt(timeline.atMs), startsAt = startsAt, belowShare = if (macro.steps.distinctBy { it.control }.size > FEW) 2f else 1f)
         val side = when (kind ?: return) {
             Kind.BLOCKS -> if (macro.blocks.isEmpty()) side(if (saved == null) text(R.string.new_macro) else macro.name, first(), if (editor.canUndo) listOf(undo) else emptyList()) else side(macro.name, blocks(editor), listOf(undo, tool(R.string.options, R.drawable.ic_options) { show(Kind.OPTIONS) }, tool(R.string.save_macro, R.drawable.ic_save, isDim = !isChanged) { if (isChanged) save() }), startsAt = editor.selected ?: last)
             Kind.NEW_NAME -> side(text(R.string.name_macro), listOf(Row("save", text(R.string.save_macro), icon = R.drawable.ic_save).onTap(::saveNamed)), above = name)
@@ -388,7 +397,7 @@ class MacroView(context: Context, private val macros: Macros, private val screen
             Row("about", text(if (editor.canAddPoint) R.string.movement_about else R.string.movement_short), isNote = true),
         )
         val actions = listOf(undo, tool(R.string.add_position, R.drawable.ic_add, isDim = !editor.canAddPoint) { use { it.addPoint() } }, tool(R.string.delete_position, R.drawable.ic_delete, isDim = at == 0) { use { it.removePoint() } })
-        return Side(text(R.string.movement), rows, screen.profile, places, actions, Shown.NOT, below = drag, hasPreview = false)
+        return Side(text(R.string.movement), rows, screen.profile, places, actions, Shown.NOT, isTrial = false, below = drag, hasPreview = false)
     }
 
     private fun askName() = ask(Kind.NAME, ::rename) {

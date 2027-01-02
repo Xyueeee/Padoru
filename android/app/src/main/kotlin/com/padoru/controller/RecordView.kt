@@ -109,7 +109,7 @@ class RecordView(context: Context, private val onDone: (List<Step>?) -> Unit) : 
         val halfWidth = bar.width / 2f
         val halfHeight = bar.height / 2f
         val area = Area((width - before - after).toFloat(), height.toFloat(), before.toFloat(), after.toFloat())
-        val (x, y) = barAt ?: Editor(pad.profile, area, LightsView.sizeOn(width, height, dp), 0f).roomFor(halfWidth, halfHeight).let { (x, y) -> x + before to y }.also { barAt = it }
+        val (x, y) = barAt ?: Editor(pad.profile, area, { LightsView.sizeOn(width, height, dp, it) }, 0f).roomFor(halfWidth, halfHeight).let { (x, y) -> x + before to y }.also { barAt = it }
         bar.translationX = x.coerceIn(halfWidth, (width - halfWidth).coerceAtLeast(halfWidth)) - halfWidth
         bar.translationY = y.coerceIn(halfHeight, (height - halfHeight).coerceAtLeast(halfHeight)) - halfHeight
     }

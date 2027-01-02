@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -29,6 +30,7 @@ namespace Padoru
             public EndPoint Address;
             public string Id; // What others know it by, which says whether it's on a cable.
             public long LastInput, LastSeen, LastWelcome;
+            public byte[] Met; // The last one that it was connected to for, as the phone repeats itself.
             public readonly Teller Teller = new Teller();
             public bool Silent = true; // Connected phones can also just say which mode they're in.
         }
@@ -41,6 +43,7 @@ namespace Padoru
         readonly Func<string, byte[]> stateFor;
         readonly Func<string, Feedback> feedbackFor;
         readonly Latency latency;
+        readonly Backups backups;
         Socket socket; // Only used by the thread.
         readonly Thread thread;
         readonly Stopwatch clock = Stopwatch.StartNew();
@@ -61,8 +64,10 @@ namespace Padoru
         /// <param name="feedbackFor">What to tell it about its virtual controller.</param>
         /// <param name="latency">Asks the phone that it tests.</param>
         /// <param name="book">Says which networks it may use.</param>
-        public WifiLink(string pcId, WifiHost host, NetworkBook book, Action<string, byte[]> onReport, Func<string, byte[]> stateFor, Func<string, Feedback> feedbackFor, Latency latency)
+        /// <param name="backups">Answers what phones ask about theirs.</param>
+        public WifiLink(string pcId, WifiHost host, NetworkBook book, Action<string, byte[]> onReport, Func<string, byte[]> stateFor, Func<string, Feedback> feedbackFor, Latency latency, Backups backups)
         {
+            this.backups = backups;
             this.latency = latency;
             this.feedbackFor = feedbackFor;
             this.stateFor = stateFor;
@@ -182,10 +187,32 @@ namespace Padoru
             }
             phone.LastSeen = clock.ElapsedMilliseconds;
             if (message.Answer != null) latency.Answered(phone.Id, message.Answer[0], message.Answer[1], message.Answer[2]);
+            if (message.Nonce != null && (phone.Met == null || !phone.Met.SequenceEqual(message.Nonce)))
+            {
+                phone.Met = message.Nonce;
+                Meet(new IPEndPoint(((IPEndPoint)from).Address, message.Port), message);
+            }
             if (report == null) return;
             phone.LastInput = phone.LastSeen;
             phone.Silent = false;
             onReport(phone.Id, report);
+        }
+
+        /// <summary>A large layout takes a while, and presses mustn't wait for it.</summary>
+        void Meet(IPEndPoint phone, WifiMessage message)
+        {
+            byte[] key = host.KeyOf(message.PhoneId);
+            if (key == null) return;
+            new Thread(() =>
+            {
+                try
+                {
+                    Transfer.Serve(phone, message.Nonce, key, question => backups.Answer(question, message.PhoneId));
+                }
+                catch (IOException e) { Log.Write("A backup ended early: " + e.Message, message.PhoneId); }
+                catch (SocketException e) { Log.Write("A backup ended early: " + e.Message, message.PhoneId); }
+                catch (OutOfMemoryException e) { Log.Write("A backup ended early: " + e.Message, message.PhoneId); }
+            }) { IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
         }
 
         bool IsTethered(EndPoint phone)

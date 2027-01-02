@@ -28,12 +28,34 @@ enum class Words { CODE, REMOVED, FULL, REPLACED, PERMISSION, BLUETOOTH_OFF, BLO
 /** @property cableKind How the cable is used or should be, or null if that's not known. */
 data class Lights(val wifi: Light, val bluetooth: Light, val cable: Light, val cableKind: Mode? = null, val words: Words? = null)
 
+/** All of them in one. */
+enum class Signal {
+    CONNECTED,
+
+    /** One works, and another one is tried or needs the user. */
+    CONNECTED_AND_MORE,
+    CONNECTING,
+
+    /** Also if it only goes on once the user does something. */
+    NONE,
+}
+
+val Lights.signal: Signal get() {
+    val all = listOf(cable, wifi, bluetooth)
+    return when {
+        Light.USE in all -> if (Light.BUSY in all || Light.ASK in all) Signal.CONNECTED_AND_MORE else Signal.CONNECTED
+        Light.BUSY in all -> Signal.CONNECTING
+        else -> Signal.NONE
+    }
+}
+
 /**
  * Everything that [lights] go by.
  *
  * @property chosen The connection that should be used. Null while there's none, as after [leave].
  * @property isWorking Whether it is.
  * @property inUse Where the input goes. Can be another one than [chosen] until that works.
+ * @property isOffNetwork Whether the phone is on no network that the PC can be on, such as with its Wi-Fi turned off.
  * @property isBluetoothSetUp Whether there's a PC that was used over Bluetooth before.
  * @property hasBluetoothPc Whether there's a PC to call over Bluetooth, also one that was only guessed.
  * @property cable How the PC can be reached through the cable now, or null if it can't.
@@ -59,6 +81,7 @@ data class ConnectionStatus(
     val isStillRemoved: Boolean = false,
     val isOverdue: Boolean = false,
     val isComingBack: Boolean = false,
+    val isOffNetwork: Boolean = false,
 ) {
     /**
      * [NONE] if no PC was picked. [UNPAIRED] if the PC doesn't know this phone any more. [NEW_NETWORK] if the PC is there,
@@ -99,7 +122,7 @@ private fun kindOf(mode: Mode) = when (mode) {
 
 fun lights(status: ConnectionStatus): Lights {
     val shown = mutableMapOf(
-        Kind.WIFI to if (status.wifi in setOf(Wifi.SEARCHING, Wifi.PAIRING, Wifi.CONNECTED)) Light.READY else Light.OFF,
+        Kind.WIFI to if (status.wifi in setOf(Wifi.PAIRING, Wifi.CONNECTED) || status.wifi == Wifi.SEARCHING && !status.isOffNetwork) Light.READY else Light.OFF,
         Kind.BLUETOOTH to if (status.isBluetoothSetUp && status.bluetooth == Bluetooth.FINE) Light.READY else Light.OFF,
         Kind.CABLE to if (status.cable == null) Light.OFF else Light.READY,
     )

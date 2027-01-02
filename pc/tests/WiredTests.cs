@@ -32,7 +32,7 @@ namespace Padoru
             check("a phone on the cable's network", true, Tethering.IsSameNetwork(own, mask, IPAddress.Parse("192.168.42.129")));
             check("a phone on another network", false, Tethering.IsSameNetwork(own, mask, IPAddress.Parse("192.168.1.129")));
 
-            check("names", "Wired (WinUSB), Wired (MIDI), Wired (USB Tethering), Bluetooth, Wi-Fi",
+            check("names", "Cable (WinUSB), Cable (MIDI), Cable (USB Tethering), Bluetooth, Wi-Fi",
                 string.Join(", ", new[] { "usb:x", "midi:phone", "tether:ab", "bluetooth:ab", "ab" }.Select(Wired.ConnectionOf)));
         }
     }

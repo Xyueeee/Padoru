@@ -79,6 +79,7 @@ namespace Padoru
             PlacesTests.Run(Check);
             GuidesTests.Run(Check);
             SettingsTests.Run(Check);
+            TransferTests.Run(Check);
             NetworkBookTests.Run(Check);
             SafeFileTests.Run(Check);
 

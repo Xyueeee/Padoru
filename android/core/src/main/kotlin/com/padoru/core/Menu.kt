@@ -33,6 +33,7 @@ fun rowStates(status: ConnectionStatus): RowStates {
                 Wifi.UNPAIRED -> RowState.UNPAIRED
                 Wifi.NEW_NETWORK -> RowState.NEW_NETWORK
                 Wifi.REFUSED_NETWORK -> RowState.REFUSED_NETWORK
+                Wifi.SEARCHING -> RowState.NOT_CONNECTED
                 else -> RowState.NOT_SET_UP
             },
             hasPc = status.wifi != Wifi.NONE,
@@ -80,8 +81,8 @@ enum class Page(val parent: Page? = null) {
     HELP_WINUSB(CABLE), HELP_MIDI(CABLE), HELP_FILES(CABLE),
     HELP_PAIR(PCS), HELP_PERMISSION(BLUETOOTH),
     LAYOUT,
-    NEW(LAYOUT), IMPORT(LAYOUT), PROFILE(LAYOUT),
-    RENAME(PROFILE), DELETE(PROFILE),
+    NEW(LAYOUT), IMPORT(LAYOUT), BACKUPS(LAYOUT), PROFILE(LAYOUT),
+    RENAME(PROFILE), DELETE(PROFILE), BACKUP(PROFILE),
     MACROS,
     SETTINGS,
     THEME(SETTINGS),

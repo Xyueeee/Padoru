@@ -10,6 +10,9 @@
     <color name="soft">#FFB3B3B3</color>
     <color name="raised">#FF141414</color>
     <color name="fill">#FF292929</color>
+    <color name="key">#FF292929</color>
+    <color name="well">#FF141414</color>
+    <color name="knob">#FF4A4A4A</color>
     <color name="line">#FF363636</color>
     <color name="ring">#FF8A8A8A</color>
     <color name="light_off">#FF5A5A5A</color>

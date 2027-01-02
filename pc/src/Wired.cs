@@ -24,8 +24,8 @@ namespace Padoru
         /// <summary>What to call this connection.</summary>
         public static string ConnectionOf(string connection)
         {
-            return connection.StartsWith(UsbPrefix) ? "Wired (WinUSB)" : connection.StartsWith(MidiPrefix) ? "Wired (MIDI)"
-                : connection.StartsWith(TetherPrefix) ? "Wired (USB Tethering)" : connection.StartsWith(BluetoothPrefix) ? "Bluetooth" : "Wi-Fi";
+            return connection.StartsWith(UsbPrefix) ? "Cable (WinUSB)" : connection.StartsWith(MidiPrefix) ? "Cable (MIDI)"
+                : connection.StartsWith(TetherPrefix) ? "Cable (USB Tethering)" : connection.StartsWith(BluetoothPrefix) ? "Bluetooth" : "Wi-Fi";
         }
     }
 }

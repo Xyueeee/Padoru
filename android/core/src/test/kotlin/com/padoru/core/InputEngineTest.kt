@@ -251,6 +251,13 @@ class InputEngineTest {
         assertEquals(listOf(2050L to held(b).state), run(3000))
     }
 
+    @Test fun `one that's off starts nothing, and its buttons don't wait`() {
+        engine.use(layout().copy(starts = listOf(Start(setOf(b, rt), "combo", isOn = false), Start(setOf(Action.Extra(1)), "combo", isOn = false))), mapOf("combo" to Macro("combo", "A", blocksOf(listOf(Step(a, 0, 200))))))
+        assertEquals(held(b, rt).state, engine.touch(held(b, rt), 0))
+        engine.touch(m1, 10)
+        assertNull(engine.running)
+    }
+
     @Test fun `a combination while it's held ends with either of them`() {
         use(Run.WHILE_HELD, setOf(b, rt))
         engine.touch(held(b, rt), 0)

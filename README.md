@@ -16,7 +16,9 @@ Xbox controller support.
 
 - Two sticks, D-pad, ABXY, bumpers, triggers, stick clicks, View, Menu and Home
 - Layout editor: move, resize, group, add and remove buttons, start from a template, and keep several layouts
-- Layouts as files, to keep them safe or use them on another phone
+- A style for each button: shape, colours, outline, letters, fonts and opacity, with ready-made styles to start from
+- Your own pictures behind buttons or the whole screen, and your own fonts
+- Layouts as files, or backed up to the PC, to keep them safe or use them on another phone
 - Triggers that press fully at a touch, or work like a gas pedal
 - Vibration for your presses, and rumble from the game
 - Turbo with its own speed for each button
@@ -24,13 +26,14 @@ Xbox controller support.
 - Pairs as a standard Bluetooth gamepad, without a PC app
 - Xbox mode, where the PC app presents the phone as an Xbox 360 controller
 - Up to 4 players, each with their own phone or a real controller, in the order you choose
-- Wired connection through the PC app, without USB debugging
+- Cable connection through the PC app, without USB debugging
 - Wi-Fi connection through the PC app
 - Switches to the best connection by itself, or stays on the one you choose
 - Stays quiet on networks that aren't your own
 - Controller tester in the PC app, with a rumble and a latency test
 - Setup shown step by step and a help with search, in both apps
 - Dark and light theme in both apps
+- Can block notifications, keep the screen on and lock the rotation while you play
 
 ## Requirements
 
@@ -62,12 +65,20 @@ the Xbox controller can each have their own tab on the page.
 ### Layouts and macros
 
 Tap the icons at the top, then **Layout** and **New layout**. Pick a template, change it, save it, and make it the active one. The
-options icon has the trigger type, vibration and turbo, for the whole layout or for the buttons you selected.
-
-**Export layout** saves a layout and its macros as a file, on the phone or in a place like Google Drive. To use it on another phone,
-choose **Import layout** there.
+options icon has the style, trigger type, vibration and turbo, for the whole layout or for the buttons you selected. Pictures and fonts are
+under **Style**.
 
 ![The layout editor](docs/screenshot-editor.png)
+
+![The styles for buttons, with a preview](docs/screenshot-style.png)
+
+**Export layout** saves a layout with its macros, pictures and added fonts as a file, on the phone or in a place like Google Drive. To use it on another phone,
+choose **Import layout** there.
+
+**Back up to the PC** keeps a copy on the PC instead, over Wi-Fi or the cable (WinUSB or USB Tethering). To open it, choose
+**From the PC** under **Layout**. Every phone that's connected to the PC can open it.
+
+![The Backups page of the PC app](docs/screenshot-backups.png)
 
 **Macros** in the menu records what you press, or lets you add blocks one by one. Recordings become blocks too. To start one while you
 play, open your layout in the editor and choose **Macros** in its options.
@@ -91,6 +102,7 @@ still works, but a phone that was hidden can't connect over Bluetooth.
 - **Devices** lists your phones, and has the settings of each one.
 - **Controllers** shows who's which player and what's pressed, and can test rumble and latency. Drag a phone, or use the arrows, to
   move it to any place from P1 to P4, also a free one.
+- **Backups** has the layouts that were backed up from your phones, and can delete them.
 - **Settings** has the theme (the same as Windows, dark or light) and can add a **Log** to the menu, which shows what happened since the start.
 - **Help** has answers to common problems, and a search.
 
@@ -119,14 +131,14 @@ with the same router address for one.
 
 Guest and public networks often stop devices from reaching each other. The phone's hotspot can be used instead.
 
-After pairing, input is signed, so other devices on the network can't send any. It isn't encrypted. The PC keeps its
-list of allowed phones in `%APPDATA%\Padoru`.
+After pairing, input is signed, so other devices on the network can't send any. It isn't encrypted, but backups are while they're sent.
+The PC keeps its list of allowed phones and the backups in `%APPDATA%\Padoru`.
 
 To unpair, click the phone in `Padoru.exe` and choose **Remove this phone**, or tap the icons at the top on the phone, then **PC** and **Unpair a
 PC**. A phone removed on the PC stays away on every connection, until you tap **Removed on the PC. Tap to connect again.** on it or add it
 again. Bluetooth pairings are removed in the settings of Windows and Android.
 
-### Wired
+### Cable
 
 Run `Padoru.exe`, plug in the phone and open Padoru on it. There are three ways to use the cable:
 
@@ -246,5 +258,6 @@ Run `release.ps1` in the main folder. It tests and builds both apps, signs the A
 
 [MIT](LICENSE) © [Xyueeee](https://github.com/Xyueeee). The bundled ViGEmBus installer in `pc/driver` has its own
 [BSD 3-Clause License](pc/driver/LICENSE-ViGEmBus.txt).
+The fonts in `android/app/src/main/assets/fonts` have the SIL Open Font License, which is next to each.
 
 Padoru isn't affiliated with Microsoft. Xbox is a trademark of Microsoft.

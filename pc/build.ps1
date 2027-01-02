@@ -17,7 +17,7 @@ $named = [regex]::Matches((Get-Content "$root\help\Help.txt" -Raw), '\[(\w+)\]')
 $help = @("/resource:$root\help\Help.txt,Help.txt") + ($named | ForEach-Object { "/resource:$root\android\app\src\main\res\drawable\ic_$_.xml,ic_$_.xml" })
 
 & $csc /nologo /warnaserror $bundle $help /out:$out\Tests.exe "$src\XboxReport.cs" "$src\WifiMessage.cs" "$src\PairingKey.cs" "$src\WifiHost.cs" `
-    "$src\Pairings.cs" "$src\Questions.cs" "$src\Persistent.cs" "$src\Watcher.cs" "$src\Players.cs" "$src\Flash.cs" "$src\Feedback.cs" "$src\RumbleTest.cs" "$src\Latency.cs" "$src\UpdateRate.cs" "$src\Precision.cs" "$src\Places.cs" "$src\History.cs" "$src\Settings.cs" "$src\SafeFile.cs" "$src\Guides.cs" "$src\DeviceBook.cs" "$src\Controllers.cs" "$src\DriverInstaller.cs" `
+    "$src\Pairings.cs" "$src\Questions.cs" "$src\Persistent.cs" "$src\Watcher.cs" "$src\Players.cs" "$src\Flash.cs" "$src\Feedback.cs" "$src\RumbleTest.cs" "$src\Latency.cs" "$src\UpdateRate.cs" "$src\Precision.cs" "$src\Places.cs" "$src\History.cs" "$src\Settings.cs" "$src\SafeFile.cs" "$src\Transfer.cs" "$src\Backups.cs" "$src\Guides.cs" "$src\DeviceBook.cs" "$src\Controllers.cs" "$src\DriverInstaller.cs" `
     "$src\Devices.cs" "$src\WinUsb.cs" "$src\UsbPhones.cs" "$src\CableUse.cs" "$src\Handover.cs" "$src\LinkLog.cs" "$src\UsbSetup.cs" "$src\Log.cs" "$src\Admin.cs" "$src\PhonePad.cs" "$src\BluetoothPhones.cs" "$src\Hiding.cs" "$src\BluetoothEntries.cs" `
     "$src\Wired.cs" "$src\ModeSync.cs" "$src\Adoptions.cs" "$src\FocusKeeper.cs" "$src\Tethering.cs" "$src\NetworkBook.cs" "$src\MidiFraming.cs" "$src\MidiPort.cs" "$PSScriptRoot\tests\*.cs"
 if ($LASTEXITCODE) { exit 1 }
